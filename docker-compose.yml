@@ -1,15 +1,15 @@
-# CSDL PostgreSQL 16 + PostGIS chạy bằng Docker (tuỳ chọn: dùng khi máy chưa cài PostgreSQL).
-# Backend vẫn chạy bằng npm như bình thường.
+# Chạy toàn bộ backend THỢ NHANH: CSDL (PostgreSQL 16 + PostGIS) + backend Node.js.  [B]
+# Chỉ cần Docker Desktop, không cần cài Node hay PostgreSQL, không cần file .env.
 #
-#   docker compose up -d       bật CSDL (lần đầu tải về hơi lâu)
-#   docker compose down        tắt (giữ dữ liệu)
-#   docker compose down -v     tắt và XOÁ dữ liệu
+#   docker compose up -d --build     lần đầu (khoảng 2–3 phút) hoặc sau khi sửa code backend
+#   docker compose up -d             các lần sau
+#   docker compose logs -f api       xem log backend (thấy "[dispatcher] bật" là xong)
+#   docker compose down              tắt (giữ dữ liệu)
+#   docker compose down -v           tắt và XOÁ dữ liệu (lần bật sau tự nạp lại dữ liệu demo)
 #
-# Sau khi bật, trong file .env đặt:
-#   DATABASE_URL=postgresql://thonhanh:thonhanh@localhost:5433/thonhanh
-# rồi chạy: npm run db:reset (lần đầu) -> npm run dev
-#
-# Máy đã có PostgreSQL chiếm cổng 5433: thêm DB_PORT=5434 vào .env và đổi 5433 thành 5434 trong DATABASE_URL.
+# Backend: http://localhost:3000/api/health -> {"status":"ok"}
+# Đã bật 1 lần thì các lần sau chỉ cần mở Docker Desktop: 2 container tự chạy lại (restart: unless-stopped).
+# Tuỳ chọn (ảnh trên điện thoại, email quên mật khẩu, đổi cổng): ghi vào file .env cạnh file này, xem .env.example.
 name: tho-nhanh
 
 services:
@@ -21,13 +21,49 @@ services:
       POSTGRES_DB: thonhanh
       TZ: Asia/Ho_Chi_Minh
     ports:
-      - "${DB_PORT:-5433}:5432"
+      - "${DB_PORT:-5434}:5432"   # xem CSDL bằng pgAdmin: localhost, cổng 5434, user / mật khẩu: thonhanh
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U thonhanh -d thonhanh"]
       interval: 5s
       retries: 20
+    restart: unless-stopped
+
+  api:
+    build: .
+    environment:
+      PORT: 3000
+      NODE_ENV: development
+      DATABASE_URL: postgresql://thonhanh:thonhanh@db:5432/thonhanh
+      JWT_SECRET: ${JWT_SECRET:-doi-chuoi-bi-mat-nay-truoc-khi-chay-that-0123456789}
+      JWT_EXPIRES_IN: 1d
+      CLIENT_ORIGIN: http://localhost:5173
+      MEDIA_DIR: /app/media
+      # Điện thoại thật cần thấy ảnh: http://<IP LAN máy tính>:3000
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      # Email quên mật khẩu (trống: mã hiện ngay trên app)
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      # Đăng nhập Google / Facebook của app khách (docs/HUONG_DAN_GOOGLE_FACEBOOK.md)
+      GOOGLE_WEB_CLIENT_ID: ${GOOGLE_WEB_CLIENT_ID:-}
+      GOOGLE_ANDROID_CLIENT_ID: ${GOOGLE_ANDROID_CLIENT_ID:-}
+      GOOGLE_IOS_CLIENT_ID: ${GOOGLE_IOS_CLIENT_ID:-}
+      FACEBOOK_APP_ID: ${FACEBOOK_APP_ID:-}
+      FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
+      PUSH_ENABLED: ${PUSH_ENABLED:-false}
+    volumes:
+      - media:/app/media       # ảnh tải lên từ app
+    ports:
+      - "${API_PORT:-3000}:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   pgdata:
+  media:

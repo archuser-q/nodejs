@@ -27,7 +27,7 @@ Cách hoạt động: app lấy token từ Google/Facebook → gửi cho backend
    ```
    GOOGLE_WEB_CLIENT_ID=xxxx.apps.googleusercontent.com
    ```
-6. Khởi động lại API (`npm run dev`). Không cần build lại app.
+6. Chạy lại backend: `docker compose up -d`. Không cần build lại app.
 7. Mở `http://localhost:8082` → **Tiếp tục với Google** → chọn Gmail đã thêm ở bước 3.
 
 Lưu ý của Google:

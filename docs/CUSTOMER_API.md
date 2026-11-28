@@ -11,13 +11,10 @@ Dùng chung backend, CSDL và quy ước với app thợ (`docs/WORKER_API.md`) 
 ## Chạy thử
 
 ```bash
-npm install
-npm run migrate up
-npm run seed:demo          # danh mục điện, thợ demo, khách khach@thonhanh.vn / 12345678 (SĐT 0912000001)
-npm run dev
+docker compose up -d --build   # CSDL + backend + dữ liệu demo (khách khach@thonhanh.vn / 12345678, SĐT 0912000001)
 ```
 
-Không cần app thợ trong tay: `npm run bots` để thợ ảo tự nhận và làm đơn. Đóng vai khách bằng script: `npm run demo:customer -- order` (xem đầu file `scripts/demo-customer.js`).
+Không cần app thợ trong tay: `docker compose exec api npm run bots` để thợ ảo tự nhận và làm đơn. Đóng vai khách bằng script: `docker compose exec api npm run demo:customer -- order` (xem đầu file `scripts/demo-customer.js`).
 
 ## Endpoint
 

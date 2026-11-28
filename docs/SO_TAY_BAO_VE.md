@@ -257,7 +257,7 @@ báo giá, ví, rút tiền, hồ sơ & gửi lại ảnh, quên mật khẩu, r
 
 ## 7. Kịch bản demo (5 phút)
 
-Chuẩn bị: `npm run db:reset`, `npm run dev`, mở app thợ bằng Expo Go, web quản trị, app khách.
+Chuẩn bị: mở Docker Desktop (backend + CSDL tự chạy; muốn dữ liệu demo mới: `docker compose down -v` rồi `docker compose up -d`), mở app thợ bằng Expo Go, web quản trị, app khách.
 
 1. **App thợ** (`tho@thonhanh.vn`): bật nhận đơn. **App khách** (`khach@thonhanh.vn`) đặt đơn → lời mời hiện trên app thợ
    sau ≤ 2 giây (thấy dịch vụ, khoảng cách, thực nhận dự kiến, đếm ngược) → Nhận.
@@ -269,7 +269,7 @@ Chuẩn bị: `npm run db:reset`, `npm run dev`, mở app thợ bằng Expo Go, 
 6. Thợ mới: đăng ký → màn Hoàn thiện hồ sơ → gửi hồ sơ → web quản trị duyệt từng ảnh.
 7. Slide: công thức điểm phù hợp 5 tiêu chí và ví dụ tính ra 0,788.
 
-Không có máy thứ hai làm thợ: `npm run bots` (thợ ảo tự nhận và làm đơn).
+Không có máy thứ hai làm thợ: `docker compose exec api npm run bots` (thợ ảo tự nhận và làm đơn).
 
 ## 8. Nghiên cứu ứng dụng thực tế (đã áp dụng vào thiết kế)
 

@@ -21,7 +21,7 @@ THỢ NHANH là nền tảng kết nối khách hàng với **thợ điện**. N
 - **Không đặt lịch hẹn:** đơn nào cũng là gọi thợ ngay.
 - **Báo giá phát sinh chỉ lúc "Đã đến", trước khi sửa**; còn báo giá chờ khách thì chưa bắt đầu sửa được; mỗi đơn tối đa 1 báo giá được đồng ý.
 - **Bắt đầu sửa phải tick đủ 4 mục an toàn điện** (`safety_confirmed`, lưu `orders.safety_checked_at`).
-- App thợ đăng nhập bằng email + mật khẩu (có quên mật khẩu); app khách thêm Google / Facebook. Không dùng SMS OTP. Backend và app chạy bằng `npm`; riêng CSDL có thể chạy bằng Docker (`docker-compose.yml`, tuỳ chọn).
+- App thợ đăng nhập bằng email + mật khẩu (có quên mật khẩu); app khách thêm Google / Facebook. Không dùng SMS OTP. Backend + CSDL chạy bằng Docker (`docker compose up -d --build`, 1 lệnh); app chạy bằng Expo.
 - **Không nhận tiền mặt.** Khách trả qua MoMo / VNPay (sandbox) trên app khách; trả xong thì 85% vào ví thợ, thợ rút về ngân hàng (admin duyệt). Không có nạp ví, ví thợ không âm. Khách còn đơn đã xong mà chưa trả thì chưa đặt được đơn mới.
 - **Số năm kinh nghiệm thợ tự khai** (`workers.experience_years`, 1 con số chung) chỉ để khách / admin tham khảo. Tiêu chí Kinh nghiệm khi ghép đơn dùng **số đơn đã hoàn thành cùng nhóm dịch vụ** (hệ thống tự ghi, không khai khống được).
 - **Mã đơn ngắn:** `TN` + số thứ tự, ít nhất 5 chữ số (VD `TN00166`).
@@ -74,22 +74,20 @@ THỢ NHANH là nền tảng kết nối khách hàng với **thợ điện**. N
 ## 4. Chạy, dữ liệu mẫu, kiểm thử
 
 ```bash
-copy .env.example .env      # sửa DATABASE_URL (database "thonhanh" có PostGIS)
-npm install
-npm run db:reset            # xoá sạch CSDL, tạo lại bảng + dữ liệu demo
-npm run dev                 # http://localhost:3000/api/health
+docker compose up -d --build   # CSDL + backend, lần đầu tự nạp dữ liệu demo -> http://localhost:3000/api/health
+docker compose down -v         # xoá dữ liệu; bật lại thì có dữ liệu demo mới
 ```
 
 - Tài khoản demo (mật khẩu `12345678`): `admin@thonhanh.vn`, `khach@thonhanh.vn` (SĐT 0912000001), `tho@thonhanh.vn`, `tho2@thonhanh.vn`, `tho.moi@thonhanh.vn` (chờ duyệt), `tho.ao01..12@thonhanh.vn` (thợ ảo).
-- **Không có app thợ trong tay** mà muốn có thợ nhận đơn: `npm run bots` (thợ ảo tự nhận và làm đơn). Hoặc chạy app thợ (`ReactJS/thonhanh-worker-app`).
-- Đóng vai khách qua đúng API app khách: `npm run demo:customer -- order` (các lệnh khác ghi ở đầu file `scripts/demo-customer.js`).
+- **Không có app thợ trong tay** mà muốn có thợ nhận đơn: `docker compose exec api npm run bots` (thợ ảo tự nhận và làm đơn). Hoặc chạy app thợ (`ReactJS/thonhanh-worker-app`).
+- Đóng vai khách qua đúng API app khách: `docker compose exec api npm run demo:customer -- order` (các lệnh khác ghi ở đầu file `scripts/demo-customer.js`).
 - **Kiểm thử bắt buộc trước khi mở PR:** `npm test` (35 bài, cần PostgreSQL + PostGIS ở máy; CSDL test `thonhanh_test`, đổi bằng `TEST_DATABASE_URL`). Tất cả phải đạt.
 
 ## 5. Tình trạng các việc
 
 ### Backend chung + app khách hàng
 
-- [x] Chỉ danh mục nghề điện; dữ liệu mẫu chuẩn là `npm run seed:demo` (`npm run db:reset` gọi sẵn).
+- [x] Chỉ danh mục nghề điện; dữ liệu mẫu chuẩn là `scripts/seed-demo.js` (Docker tự nạp khi CSDL còn trống).
 - [x] Khách không chọn cách ghép, không đặt lịch hẹn (app khách đã bỏ ô chọn giờ).
 - [x] Ảnh tình trạng khi đặt đơn (`image_urls`).
 - [x] Tài khoản khách: Google/Facebook, quên / đổi mật khẩu, đăng ký thiết bị nhận push; mật khẩu dùng chung `password()`.
@@ -114,7 +112,7 @@ npm run dev                 # http://localhost:3000/api/health
 ## 6. Trước khi mở Pull Request
 
 - [ ] `npm test` đạt hết.
-- [ ] `npm run db:reset && npm run dev` chạy được; log có `Migrations complete!` và `[dispatcher] bật`.
-- [ ] App thợ vẫn chạy: đăng nhập `tho@thonhanh.vn`, bật nhận đơn, `npm run demo:customer -- order --near tho@thonhanh.vn`, nhận đơn được.
+- [ ] `docker compose down -v` rồi `docker compose up -d --build` chạy được; `docker compose logs api` có `Migrations complete!` và `[dispatcher] bật`.
+- [ ] App thợ vẫn chạy: đăng nhập `tho@thonhanh.vn`, bật nhận đơn, `docker compose exec api npm run demo:customer -- order --near tho@thonhanh.vn`, nhận đơn được.
 - [ ] Không có `.env`, `node_modules`, `media/`, file cá nhân trong commit.
 - [ ] Mô tả PR ghi: đã làm mục nào ở phần 5, có đụng file chung nào không, có "Đề nghị gửi B" không.

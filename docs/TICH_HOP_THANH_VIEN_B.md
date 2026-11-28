@@ -14,7 +14,7 @@ API `/api/worker`. Quy tắc làm việc chung: `CLAUDE.md`. Bản đồ code: `
 - Báo giá phát sinh chỉ lúc thợ **đã đến, trước khi sửa**; khách đồng ý thì cộng vào đơn.
 - Trước khi sửa, thợ phải tick 4 mục **an toàn điện** (lưu `orders.safety_checked_at`).
 - Thợ chưa được duyệt vẫn vào app (màn Hoàn thiện hồ sơ), chỉ không bật nhận đơn được.
-- Backend chạy bằng `npm`; CSDL chạy bằng PostgreSQL cài sẵn hoặc Docker (`docker-compose.yml`, chỉ có CSDL). App thợ chỉ chạy trên điện thoại (Expo Go), không có bản web.
+- Backend + CSDL chạy bằng Docker: `docker compose up -d --build` (1 lệnh, lần đầu tự nạp dữ liệu demo). App thợ chỉ chạy trên điện thoại (Expo Go), không có bản web.
 
 ## 2. Những gì đã bỏ (17–26/11/2026, theo góp ý của giảng viên)
 
@@ -36,14 +36,13 @@ Giao diện app thợ giữ nguyên bản gốc 15/11, chỉ bỏ các mục dư
 | Bảng giá vật tư cố định khi báo giá phát sinh | thợ nhập nội dung + số tiền, khách đồng ý là đủ |
 | App thợ: Google / Facebook, push, màn Máy chủ, bản web | không cần cho đồ án |
 | App thợ: phần bảo hành (dòng "Bảo hành … đến …" ở đơn đã xong, thông báo "Khách yêu cầu bảo hành") | thợ không làm gì được với bảo hành; bảo hành do admin xử lý ở trang Khiếu nại |
-| Docker cho backend | backend chạy bằng `npm` đơn giản hơn khi demo; Docker chỉ còn dùng để chạy CSDL (tuỳ chọn) |
 | Hungarian, Greedy, script thực nghiệm (26/11) | thay bằng cách tham lam theo thứ tự đặt: đơn đặt trước xét trước, mời thợ điểm cao nhất còn rảnh; dễ giải thích, đơn đặt trước không bị đơn sau lấy mất thợ |
 | Bảng `worker_bank_accounts` (26/11) | mỗi thợ chỉ 1 tài khoản nên gộp thành 4 cột `bank_*` trong `workers`; API không đổi |
 
 ## 3. CSDL
 
 `migrations/` chỉ có **1 file** `1792500000000_init-schema.sql`. CSDL tạo từ bản trước phải xoá đi tạo lại:
-`npm run db:reset` (tạo lại bảng + dữ liệu mẫu).
+`docker compose down -v` rồi `docker compose up -d --build` (tạo lại bảng + dữ liệu mẫu).
 
 ## 4. API đã đổi (để các bạn đối chiếu)
 

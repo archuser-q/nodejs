@@ -11,34 +11,35 @@ Một backend dùng chung cho 3 phần:
 
 **Đọc code bắt đầu từ `docs/KIEN_TRUC.md`**: sơ đồ hệ thống, thư mục nào làm gì, một yêu cầu đi qua những file nào.
 
-Công nghệ: Node.js 22 · Express 5 · PostgreSQL 16 + PostGIS · Socket.IO · node-pg-migrate (SQL thuần).
+Công nghệ: Node.js 22 · Express 5 · PostgreSQL 16 + PostGIS · Socket.IO · node-pg-migrate (SQL thuần) · Docker Compose.
 
 ## Chạy
 
-Cần Node 22 và PostgreSQL 16 có PostGIS (cài bằng Stack Builder đi kèm PostgreSQL trên Windows).
-
-1. Tạo database tên `thonhanh` (pgAdmin → Databases → Create).
-2. Trong thư mục backend:
+Chỉ cần **Docker Desktop**. Không cần cài Node hay PostgreSQL, không cần file `.env`. Trong thư mục backend:
 
 ```bash
-copy .env.example .env        # Windows (macOS / Linux: cp); sửa mật khẩu trong DATABASE_URL
-npm install
-npm run db:reset              # XOÁ SẠCH CSDL trong .env, tạo lại bảng + dữ liệu demo
-npm run dev                   # http://localhost:3000 — mở /api/health thấy {"status":"ok"} là chạy
+docker compose up -d --build     # lần đầu (2–3 phút): tạo CSDL, nạp dữ liệu demo, chạy backend
 ```
 
-Vòng ghép cặp chạy nền ngay trong API (log có `[dispatcher] bật, nhịp 2 giây`).
+Mở http://localhost:3000/api/health thấy `{"status":"ok"}` là chạy. Vòng ghép cặp chạy nền ngay trong backend
+(`docker compose logs -f api` thấy `[dispatcher] bật, nhịp 2 giây`).
 
-**Chạy CSDL bằng Docker (tuỳ chọn, thay cho bước 1):** máy có Docker Desktop thì trong thư mục backend chạy
-`docker compose up -d` (PostGIS ở cổng 5433), sửa `.env`:
-`DATABASE_URL=postgresql://thonhanh:thonhanh@localhost:5433/thonhanh`, rồi `npm run db:reset` và `npm run dev` như trên.
-Cổng 5433 đã có PostgreSQL khác dùng thì chạy `DB_PORT=5434 docker compose up -d` và đổi cổng trong `.env`.
-Tắt: `docker compose down` (dữ liệu vẫn giữ); xoá hẳn dữ liệu: `docker compose down -v`.
+**Các lần sau chỉ cần mở Docker Desktop**: backend và CSDL tự chạy lại. Các lệnh khác:
+
+| Lệnh | Việc |
+|---|---|
+| `docker compose up -d --build` | chạy lại sau khi lấy code backend mới / sửa code backend |
+| `docker compose logs -f api` | xem log backend |
+| `docker compose down` | tắt (giữ dữ liệu) |
+| `docker compose down -v` | tắt và **xoá dữ liệu**; lần bật sau tự nạp lại dữ liệu demo mới |
 
 Điện thoại thật trong cùng Wi-Fi:
-- app dùng `http://<IP LAN của máy>:3000` (app thợ tự lấy IP từ Expo, xem README của app thợ);
-- đặt `PUBLIC_BASE_URL=http://<IP LAN>:3000` trong `.env` để đường dẫn ảnh đúng;
+- app dùng `http://<IP LAN của máy>:3000` (app tự lấy IP từ Expo, xem README của app);
+- muốn thấy ảnh: tạo file `.env` cạnh `docker-compose.yml` có dòng `PUBLIC_BASE_URL=http://<IP LAN>:3000` rồi `docker compose up -d`
+  (các tuỳ chọn khác như email quên mật khẩu: xem `.env.example`);
 - trên Windows, mở cổng 3000 trong tường lửa cho mạng **Private**.
+
+Xem CSDL bằng pgAdmin: tạo server mới, host `localhost`, cổng `5434`, user / mật khẩu `thonhanh`.
 
 ## Tài khoản demo
 
@@ -60,9 +61,9 @@ về ngân hàng, lệnh chờ admin duyệt ở trang Tài chính của web qu�
 
 | Lệnh | Việc |
 |---|---|
-| `npm run bots` | 8 thợ ảo: bật nhận đơn, nhận / bỏ qua lời mời, di chuyển, chụp ảnh, hoàn thành (qua đúng API app thợ) |
-| `npm run demo:customer -- order \| quote \| pay \| review \| cancel \| show \| rush` | khách giả lập qua đúng API app khách (xem đầu file `scripts/demo-customer.js`). `order --near tho@thonhanh.vn` đặt đơn ngay cạnh thợ demo; `rush --count 10` đặt 10 đơn cùng lúc |
-| `npm test` | 35 bài kiểm thử tích hợp trên PostGIS thật (CSDL `thonhanh_test`, đổi bằng `TEST_DATABASE_URL`) |
+| `docker compose exec api npm run bots` | 8 thợ ảo: bật nhận đơn, nhận / bỏ qua lời mời, di chuyển, chụp ảnh, hoàn thành (qua đúng API app thợ) |
+| `docker compose exec api npm run demo:customer -- order \| quote \| pay \| review \| cancel \| show \| rush` | khách giả lập qua đúng API app khách (xem đầu file `scripts/demo-customer.js`). `order --near tho@thonhanh.vn` đặt đơn ngay cạnh thợ demo; `rush --count 10` đặt 10 đơn cùng lúc |
+| `npm test` | 35 bài kiểm thử tích hợp trên PostGIS thật, dành cho người sửa backend (cần Node 22; CSDL `thonhanh_test`, đổi bằng `TEST_DATABASE_URL`) |
 | `npm run test:algo` | kiểm tra hàm điểm phù hợp (không cần CSDL) |
 
 ## Cấu trúc
@@ -82,7 +83,7 @@ src/
   algorithms/                thuật toán thuần, không đụng CSDL (B): scoring (điểm phù hợp)
   utils/                     AppError, JWT, transaction, kiểm tra dữ liệu vào, giờ VN
 migrations/                  1 file schema CSDL (node-pg-migrate); đổi CSDL thì thêm file mới
-scripts/                     seed demo, reset CSDL, thợ ảo, khách giả lập
+scripts/                     khởi động trong Docker, seed demo, reset CSDL, thợ ảo, khách giả lập
 test/                        kiểm thử (node:test)
 docs/                        KIEN_TRUC (bản đồ code), CUSTOMER_API, WORKER_API, ADMIN_API, MATCHING, SO_TAY_BAO_VE,
                              TICH_HOP_THANH_VIEN_B, HUONG_DAN_GOOGLE_FACEBOOK
@@ -96,13 +97,11 @@ Trong file dùng chung của nhóm, mọi chỗ thành viên B sửa đều có 
 
 | Hiện tượng | Cách xử lý |
 |---|---|
-| `password authentication failed` / `database "thonhanh" does not exist` | sửa mật khẩu trong `DATABASE_URL` của `.env`; tạo database `thonhanh` trong pgAdmin |
-| Mật khẩu PostgreSQL có ký tự `@ : / # ?` | trong `DATABASE_URL` viết dạng mã: `@` → `%40`, `:` → `%3A`, `/` → `%2F`, `#` → `%23`, `?` → `%3F` |
-| Máy có 2 bản PostgreSQL (cổng 5432 đã bị bản cũ dùng) | bản 16 chạy cổng khác (VD 5433): sửa `localhost:5432` thành `localhost:5433` trong `DATABASE_URL` |
-| `extension "postgis" is not available` | chưa cài PostGIS: mở Stack Builder của PostgreSQL → Spatial Extensions → PostGIS |
+| `error during connect` / `cannot find the file specified` khi gõ lệnh `docker` | Docker Desktop chưa bật: mở Docker Desktop, chờ *Engine running* |
+| `port is already allocated` | cổng đang bị chương trình khác dùng (VD backend chạy bằng `npm run dev` còn mở, hoặc PostgreSQL cài sẵn): tắt chương trình đó, hoặc đổi cổng bằng `API_PORT=3001` / `DB_PORT=5435` trong `.env` |
 | Thợ bật nhận đơn nhưng không nhận được lời mời | app phải gửi vị trí (cũ hơn 10 phút thì không được ghép); thợ phải được duyệt, chọn đúng nhóm dịch vụ, cách khách ≤ 10 km |
 | Đơn tự huỷ | không ai nhận trong 15 phút |
-| Khách đặt đơn bị báo "chưa thanh toán đơn..." | khách phải trả đơn đã xong (MoMo / VNPay) rồi mới đặt đơn mới. Demo: `npm run demo:customer -- pay <mã đơn>` |
-| Ảnh không hiện trên điện thoại | đặt `PUBLIC_BASE_URL=http://<IP LAN>:3000` rồi chạy lại API |
+| Khách đặt đơn bị báo "chưa thanh toán đơn..." | khách phải trả đơn đã xong (MoMo / VNPay) rồi mới đặt đơn mới. Demo: `docker compose exec api npm run demo:customer -- pay <mã đơn>` |
+| Ảnh không hiện trên điện thoại | đặt `PUBLIC_BASE_URL=http://<IP LAN>:3000` trong `.env` rồi `docker compose up -d` |
 | Nút Google / Facebook trên app khách mờ | chưa đăng ký mã ứng dụng: làm theo `docs/HUONG_DAN_GOOGLE_FACEBOOK.md` |
-| Muốn dữ liệu demo mới tinh | `npm run db:reset` |
+| Muốn dữ liệu demo mới tinh | `docker compose down -v` rồi `docker compose up -d` |

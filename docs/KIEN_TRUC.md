@@ -46,7 +46,7 @@ src/
     scoring.js              hàm điểm Weighted Scoring 5 tiêu chí + xếp hạng
   utils/                    AppError, JWT, cookie, transaction (tx.js), kiểm tra dữ liệu vào (validate.js), giờ VN & tiền (vn.js)
 migrations/                 1 file schema (gộp ngày 17/11, đọc là thấy cả CSDL); đổi CSDL thì thêm file migration mới
-scripts/                    seed-demo (dữ liệu demo) · worker-bots (thợ ảo) · demo-customer (khách giả lập) ·
+scripts/                    docker-start (khởi động trong Docker) · seed-demo (dữ liệu demo) · worker-bots (thợ ảo) · demo-customer (khách giả lập) ·
                             reset-db · create-admin
 test/                       kiểm thử tích hợp trên PostgreSQL thật (mục 7)
 docs/                       tài liệu (file này, API, ghép cặp)
