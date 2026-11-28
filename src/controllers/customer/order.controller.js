@@ -18,46 +18,12 @@ const text = (v, { label, max, required = true }) => {
 
 // ── Đơn hàng ────────────────────────────────────────────────────────────────
 
-/** Lịch hẹn phải cách hiện tại ít nhất ngần này phút (đặt gấp thì chọn "làm ngay") */
-const MIN_LEAD_MINUTES = 60;
 const MAX_IMAGES = 6;
-/**
- * Khung giờ nhận lịch hẹn theo giờ VN, VD "7-21" = 07:00 đến 21:00. Đặt BOOKING_HOURS= (rỗng) để bỏ giới hạn.
- * Chỉ áp dụng cho đơn hẹn giờ; đơn "làm ngay" (sự cố điện khẩn) đặt được bất cứ lúc nào.
- */
-const BOOKING_HOURS = (() => {
-  const raw = process.env.BOOKING_HOURS ?? '7-21';
-  const m = /^(\d{1,2})-(\d{1,2})$/.exec(raw.trim());
-  return m ? { from: Number(m[1]), to: Number(m[2]) } : null;
-})();
-
-const vnHourMinute = (d) => {
-  const vn = new Date(d.getTime() + 7 * 3600_000);
-  return vn.getUTCHours() * 60 + vn.getUTCMinutes();
-};
 
 export const create = async (req, res) => {
   const b = req.body ?? {};
-  // Khách không chọn chế độ ghép: hệ thống tự chọn theo cấu hình admin (trường matching_mode gửi lên bị bỏ qua)
   if (!req.user.phone) {
     throw new AppError(400, 'Vui lòng cập nhật số điện thoại trong Tài khoản để thợ liên hệ được trước khi đặt đơn');
-  }
-
-  let scheduledAt = null;
-  if (b.scheduled_at) {
-    const t = new Date(b.scheduled_at);
-    if (Number.isNaN(t.getTime())) throw new AppError(400, 'Giờ hẹn không hợp lệ');
-    if (t.getTime() < Date.now() + MIN_LEAD_MINUTES * 60_000) {
-      throw new AppError(400, `Giờ hẹn phải sau thời điểm hiện tại ít nhất ${MIN_LEAD_MINUTES} phút. Cần thợ gấp thì chọn "Làm ngay"`);
-    }
-    if (t.getTime() > Date.now() + 30 * 86400_000) throw new AppError(400, 'Chỉ đặt lịch trước tối đa 30 ngày');
-    if (BOOKING_HOURS) {
-      const m = vnHourMinute(t);
-      if (m < BOOKING_HOURS.from * 60 || m > BOOKING_HOURS.to * 60) {
-        throw new AppError(400, `Chỉ nhận lịch hẹn từ ${BOOKING_HOURS.from}:00 đến ${BOOKING_HOURS.to}:00`);
-      }
-    }
-    scheduledAt = t.toISOString();
   }
 
   let imageUrls = [];
@@ -71,7 +37,6 @@ export const create = async (req, res) => {
     serviceId: assertId(b.service_id, 'Dịch vụ'),
     addressId: assertId(b.address_id, 'Địa chỉ'),
     description: text(b.description, { label: 'mô tả', max: 1000, required: false }),
-    scheduledAt,
     imageUrls,
   });
   res.status(201).json(order);

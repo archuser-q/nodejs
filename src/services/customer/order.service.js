@@ -3,26 +3,24 @@ import { AppError } from '../../utils/AppError.js';
 import {
   ACTIVE_STATUSES, CANCELLABLE_STATUSES, addHistory, getOwnedOrder, withTransaction,
 } from './common.js';
-import { dispatchOffers, getConfig } from './dispatch.service.js';
-import { workerLevel } from '../worker/level.js';
+import { MAX_WAIT_MINUTES, closeOrderOffers } from '../matching/dispatch.service.js'; // [B]
 import { emitOrderUpdated, notify } from '../shared/notify.service.js';
 import { emitToUser } from '../../realtime/socket.js';
-import { refreshAvailability } from '../worker/state.js'; // [B]
 
 const WORKER_BRIEF = `CASE WHEN o.worker_id IS NULL THEN NULL ELSE json_build_object(
     'id', wu.id, 'full_name', wu.full_name, 'phone', wu.phone, 'avatar_url', wu.avatar_url,
-    'rating_avg', w.rating_avg, 'rating_count', w.rating_count, 'trust_score', w.trust_score,
+    'rating_avg', w.rating_avg, 'rating_count', w.rating_count,
     'total_jobs', w.total_jobs, 'experience_years', w.experience_years
   ) END AS worker`;
 
 const ORDER_SELECT = `
   SELECT o.id, o.code, o.status, o.service_id, s.name AS service_name, cat.name AS category_name,
          o.address_text, ST_Y(o.location::geometry) AS lat, ST_X(o.location::geometry) AS lng,
-         o.description, o.image_urls, o.scheduled_at, o.matching_mode,
+         o.description, o.image_urls,
          o.estimated_price, o.extra_amount, o.final_price,
          COALESCE(o.final_price, o.estimated_price + o.extra_amount) AS total_amount,
          o.created_at, o.accepted_at, o.started_at, o.completed_at, o.cancelled_at, o.cancel_reason,
-         o.warranty_until, o.safety_checked_at,
+         o.warranty_until,
          EXISTS (SELECT 1 FROM reviews r WHERE r.order_id = o.id) AS has_review,
          ${WORKER_BRIEF}
   FROM orders o
@@ -39,7 +37,7 @@ const GROUPS = {
 
 // ── Tạo đơn ─────────────────────────────────────────────────────────────────
 
-export const createOrder = async (customerId, { serviceId, addressId, description, scheduledAt, imageUrls = [] }) => {
+export const createOrder = async (customerId, { serviceId, addressId, description, imageUrls = [] }) => {
   const orderId = await withTransaction(async (db) => {
     const { rows: svc } = await sql(
       db,
@@ -76,22 +74,18 @@ export const createOrder = async (customerId, { serviceId, addressId, descriptio
       throw new AppError(400, `Bạn chưa thanh toán đơn ${unpaid[0].code}. Vui lòng thanh toán trước khi đặt đơn mới`);
     }
 
-    const config = await getConfig(db);
-
-    // Mã đơn dạng TN2610170000123 (ngày theo giờ VN + id)
+    // Mã đơn ngắn dạng TN00123 (TN + số thứ tự đơn, ít nhất 5 chữ số; quá 99.999 đơn thì tự dài thêm)  [B]
     const { rows } = await sql(
       db,
       `WITH nid AS (SELECT nextval(pg_get_serial_sequence('orders', 'id')) AS id)
        INSERT INTO orders (id, code, customer_id, service_id, address_text, location, description,
-                           image_urls, scheduled_at, status, matching_config_id, estimated_price)
+                           image_urls, status, estimated_price)
        SELECT nid.id,
-              'TN' || to_char(NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYMMDD') || lpad(nid.id::text, 6, '0'),
-              $1, $2, $3, $4, $5, $6, $7, 'matching', $8, $9
+              'TN' || lpad(nid.id::text, GREATEST(5, length(nid.id::text)), '0'),
+              $1, $2, $3, $4, $5, $6, 'matching', $7
        FROM nid
        RETURNING id`,
-      // matching_mode để mặc định: bộ điều phối ghi lại chế độ thực tế đã dùng (instant / batch)
-      [customerId, serviceId, addr[0].address_text, addr[0].location, description, imageUrls, scheduledAt,
-        config.id, svc[0].base_price],
+      [customerId, serviceId, addr[0].address_text, addr[0].location, description, imageUrls, svc[0].base_price],
     );
     const id = rows[0].id;
     await addHistory(db, id, null, 'pending', customerId, 'Khách tạo đơn');
@@ -99,12 +93,7 @@ export const createOrder = async (customerId, { serviceId, addressId, descriptio
     return id;
   });
 
-  // Gửi đề xuất cho thợ sau khi đơn đã lưu (lỗi ở bước này không làm mất đơn)
-  try {
-    await dispatchOffers(orderId);
-  } catch (err) {
-    console.error('dispatchOffers failed', err);
-  }
+  // [B] Đơn 'matching' tự vào hàng đợi: nhịp ghép kế tiếp (<= 2 giây) của bộ điều phối gửi lời mời cho thợ
   return getOrderDetail(customerId, orderId);
 };
 
@@ -127,14 +116,14 @@ export const getOrderDetail = async (customerId, id) => {
   if (!order) throw new AppError(404, 'Không tìm thấy đơn hàng');
   // Chỉ đọc: hết hạn lời mời, gửi đợt mới, huỷ đơn quá hạn... do bộ điều phối chạy nền (thành viên B) lo
 
-  const [history, quotes, payments, review, offers, warrantyClaim, photos, dispatch, cert] = await Promise.all([
+  const [history, quotes, payments, review, offers, warrantyClaim, photos] = await Promise.all([
     q(
       `SELECT from_status, to_status, note, created_at FROM order_status_history
        WHERE order_id = $1 ORDER BY created_at, id`,
       [id],
     ),
     q(
-      `SELECT id, description, amount, image_urls, status, created_at, responded_at
+      `SELECT id, description, amount, status, created_at, responded_at
        FROM order_extra_quotes WHERE order_id = $1 ORDER BY created_at`,
       [id],
     ),
@@ -156,19 +145,6 @@ export const getOrderDetail = async (customerId, id) => {
     ),
     // Ảnh trước / sau khi sửa do thợ chụp (app thợ, bảng order_photos)
     q('SELECT id, kind, url, created_at FROM order_photos WHERE order_id = $1 ORDER BY created_at, id', [id]),
-    // Tiến độ tìm thợ của bộ điều phối (chỉ có khi đơn đang trong hàng đợi)
-    q(
-      `SELECT mode, rounds, offers_sent, last_candidates, deadline_at, last_attempt_at
-       FROM order_dispatches WHERE order_id = $1`,
-      [id],
-    ),
-    order.worker
-      ? q(
-          `SELECT EXISTS (SELECT 1 FROM worker_documents
-                          WHERE worker_id = $1 AND doc_type = 'certificate' AND status = 'approved') AS has`,
-          [order.worker.id],
-        )
-      : null,
   ]);
 
   const paidOk = payments.rows.some((p) => p.status === 'success');
@@ -176,19 +152,20 @@ export const getOrderDetail = async (customerId, id) => {
   const claimOpen = claim && ['open', 'processing'].includes(claim.status);
   const warrantyActive = !!order.warranty_until && new Date(order.warranty_until) > new Date();
 
-  const worker = order.worker
-    ? {
-        ...order.worker,
-        level: workerLevel(order.worker.total_jobs, order.worker.rating_count ? order.worker.rating_avg : null),
-        has_certificate: !!cert?.rows[0]?.has,
-      }
-    : null;
+  // [B] Tiến độ tìm thợ: số thợ đã mời, hạn chờ = 15 phút từ lần gần nhất bắt đầu tìm thợ
+  const matchingSince = history.rows.filter((h) => h.to_status === 'matching').at(-1)?.created_at;
+  const searching =
+    order.status === 'matching'
+      ? {
+          offers_sent: offers.rows[0].total,
+          deadline_at: matchingSince ? new Date(new Date(matchingSince).getTime() + MAX_WAIT_MINUTES * 60_000) : null,
+        }
+      : null;
 
   return {
     ...order,
-    worker,
     offers: offers.rows[0],
-    searching: order.status === 'matching' ? (dispatch.rows[0] ?? null) : null,
+    searching,
     photos: photos.rows,
     history: history.rows,
     extra_quotes: quotes.rows,
@@ -221,15 +198,8 @@ export const cancelOrder = async (customerId, id, reason) => {
       [id, customerId, reason],
     );
     await addHistory(db, id, o.status, 'cancelled', customerId, reason);
-    // [B] reason 'closed': không tính là thợ bỏ lỡ; trả về để báo app thợ gỡ lời mời ngay
-    const { rows: closed } = await sql(
-      db,
-      `UPDATE order_offers SET status = 'expired', responded_at = NOW(), reason = 'closed'
-       WHERE order_id = $1 AND status = 'offered' RETURNING id, worker_id`,
-      [id],
-    );
-    // [B] tính lại cờ bận (thợ có thể còn lịch hẹn khác sắp tới) thay vì đặt thẳng FALSE
-    if (o.worker_id) await refreshAvailability(db, o.worker_id);
+    // [B] lời mời đang mở chuyển 'closed' (không tính là thợ bỏ lỡ); trả về để báo app thợ gỡ lời mời ngay
+    const closed = await closeOrderOffers(db, id);
     return { ...o, status: 'cancelled', closedOffers: closed };
   });
 

@@ -1,13 +1,16 @@
-# Backend THỢ NHANH (Node.js) + CSDL PostgreSQL/PostGIS
+# CSDL PostgreSQL 16 + PostGIS chạy bằng Docker (tuỳ chọn: dùng khi máy chưa cài PostgreSQL).
+# Backend vẫn chạy bằng npm như bình thường.
 #
-#   docker compose up -d --build          chạy (lần đầu 1–2 phút)  -> API http://localhost:3000/api/health
-#   docker compose logs -f api            xem log
-#   docker compose down                   dừng (giữ dữ liệu)
-#   docker compose down -v                dừng và XOÁ dữ liệu (lần sau tự nạp lại dữ liệu demo)
-#   docker compose --profile bots up -d   bật thêm thợ ảo tự nhận đơn (demo)
+#   docker compose up -d       bật CSDL (lần đầu tải về hơi lâu)
+#   docker compose down        tắt (giữ dữ liệu)
+#   docker compose down -v     tắt và XOÁ dữ liệu
 #
-# Không cần file .env: mọi biến đều có giá trị mặc định cho demo.
-name: tho-nhanh-node
+# Sau khi bật, trong file .env đặt:
+#   DATABASE_URL=postgresql://thonhanh:thonhanh@localhost:5433/thonhanh
+# rồi chạy: npm run db:reset (lần đầu) -> npm run dev
+#
+# Máy đã có PostgreSQL chiếm cổng 5433: thêm DB_PORT=5434 vào .env và đổi 5433 thành 5434 trong DATABASE_URL.
+name: tho-nhanh
 
 services:
   db:
@@ -18,7 +21,7 @@ services:
       POSTGRES_DB: thonhanh
       TZ: Asia/Ho_Chi_Minh
     ports:
-      - "${DB_PORT:-5433}:5432"   # pgAdmin / DBeaver: localhost:5433, user / mật khẩu: thonhanh
+      - "${DB_PORT:-5433}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -26,58 +29,5 @@ services:
       interval: 5s
       retries: 20
 
-  api:
-    build: .
-    image: tho-nhanh/api-node:latest
-    environment: &api-env
-      PORT: 3000
-      NODE_ENV: development
-      DATABASE_URL: postgresql://thonhanh:thonhanh@db:5432/thonhanh
-      JWT_SECRET: doi-chuoi-bi-mat-nay-truoc-khi-chay-that-0123456789
-      JWT_EXPIRES_IN: 1d
-      # Web quản trị (5173), app thợ bản web (8082) và mọi địa chỉ IP LAN (điện thoại cùng Wi-Fi)
-      CLIENT_ORIGIN: http://localhost:5173,http://localhost:8081,http://localhost:8082
-      CORS_ORIGIN_REGEX: ^https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$$
-      # Điện thoại thật cần thấy ảnh: đặt http://<IP LAN máy tính>:3000
-      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
-      MEDIA_DIR: /app/media
-      SEED_DEMO: "true"        # tự nạp dữ liệu demo khi khởi động (chạy lại không tạo trùng)
-      # false: lệnh rút tiền của thợ chờ admin duyệt ở trang Tài chính; true: duyệt tự động
-      WITHDRAWAL_AUTO_APPROVE: ${WITHDRAWAL_AUTO_APPROVE:-false}
-      # [B] Tuỳ chọn, chỉ cần khi dùng (để trống là tắt): ghi vào file .env cạnh file này rồi `docker compose up -d`
-      #   Đăng nhập Google / Facebook (docs/HUONG_DAN_GOOGLE_FACEBOOK.md), email quên mật khẩu, thông báo đẩy
-      GOOGLE_WEB_CLIENT_ID: ${GOOGLE_WEB_CLIENT_ID:-}
-      GOOGLE_ANDROID_CLIENT_ID: ${GOOGLE_ANDROID_CLIENT_ID:-}
-      GOOGLE_IOS_CLIENT_ID: ${GOOGLE_IOS_CLIENT_ID:-}
-      FACEBOOK_APP_ID: ${FACEBOOK_APP_ID:-}
-      FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
-      SMTP_HOST: ${SMTP_HOST:-}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_USER: ${SMTP_USER:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-      SMTP_FROM: ${SMTP_FROM:-}
-      PUSH_ENABLED: ${PUSH_ENABLED:-false}
-    volumes:
-      - media:/app/media       # ảnh tải lên từ app
-    ports:
-      - "${API_PORT:-3000}:3000"   # cổng 3000 bận: API_PORT=3001 trong .env
-    depends_on:
-      db:
-        condition: service_healthy
-    restart: unless-stopped
-
-  # Thợ ảo (tho.ao01..12): tự nhận đơn và làm tới khi xong. Chỉ chạy khi có --profile bots
-  bots:
-    profiles: ["bots"]
-    image: tho-nhanh/api-node:latest
-    command: ["node", "scripts/worker-bots.js", "--count", "8", "--accept", "0.85"]
-    environment:
-      <<: *api-env
-      API_URL: http://api:3000
-    depends_on:
-      api:
-        condition: service_healthy
-
 volumes:
   pgdata:
-  media:

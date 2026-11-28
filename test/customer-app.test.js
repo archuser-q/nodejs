@@ -24,13 +24,6 @@ after(async () => {
 const status = (r, code) => assert.equal(r.status, code, JSON.stringify(r.body));
 const advance = (w, id, st, extra = {}) => api('POST', `/api/worker/orders/${id}/status`, { token: w.token, body: { status: st, ...extra } });
 
-/** Giờ hẹn hợp lệ: ngày mai lúc 10:00 giờ VN */
-const tomorrowAt = (hourVn, minute = 0) => {
-  const d = new Date(Date.now() + 86_400_000);
-  d.setUTCHours(hourVn - 7, minute, 0, 0);
-  return d.toISOString();
-};
-
 describe('App khách: tài khoản', () => {
   test('đăng ký bằng email, đăng nhập bằng email hoặc SĐT, chặn tài khoản thợ, đổi mật khẩu, quên mật khẩu', async () => {
     C = await h.reset();
@@ -100,7 +93,7 @@ describe('App khách: tài khoản', () => {
 
 describe('App khách: đặt đơn khớp với bộ điều phối và app thợ', () => {
   test('quy tắc đặt đơn: cần SĐT, bỏ qua matching_mode, giờ hẹn ≥ 60 phút trong khung giờ, ảnh tình trạng', async () => {
-    C = await h.reset({ mode: 'instant', maxOffers: 1 });
+    C = await h.reset();
     ADMIN = await h.adminCookie();
 
     // Khách đăng ký bằng email, chưa có SĐT -> chưa đặt được
@@ -113,18 +106,6 @@ describe('App khách: đặt đơn khớp với bộ điều phối và app th�
     assert.match(noPhone.body.message, /số điện thoại/);
     status(await api('PATCH', '/api/customer/profile', { token: t, body: { phone: h.phone() } }), 200);
 
-    const tooSoon = await api('POST', '/api/customer/orders', {
-      token: t,
-      body: { service_id: C.SVC, address_id: addr.body.id, scheduled_at: new Date(Date.now() + 30 * 60_000).toISOString() },
-    });
-    status(tooSoon, 400);
-    assert.match(tooSoon.body.message, /60 phút/);
-    const night = await api('POST', '/api/customer/orders', {
-      token: t,
-      body: { service_id: C.SVC, address_id: addr.body.id, scheduled_at: tomorrowAt(23) },
-    });
-    status(night, 400);
-    assert.match(night.body.message, /7:00 đến 21:00/);
     status(
       await api('POST', '/api/customer/orders', {
         token: t,
@@ -142,10 +123,10 @@ describe('App khách: đặt đơn khớp với bộ điều phối và app th�
     status(created, 201);
     const oid = created.body.id;
     assert.deepEqual(created.body.image_urls, [img]);
-    assert.equal(created.body.matching_mode, 'instant'); // chế độ do cấu hình admin quyết định, không theo khách
-    assert.equal(created.body.searching.mode, 'instant');
-    assert.ok(created.body.searching.rounds >= 1);
+    assert.equal(created.body.matching_mode, undefined); // hệ thống tự ghép mỗi nhịp 2 giây, khách không chọn
+    assert.equal(created.body.searching.offers_sent, 0);
     assert.equal(created.body.photos.length, 0);
+    await h.tick(); // nhịp điều phối kế tiếp (<= 2 giây ngoài đời) gửi lời mời
 
     // Thợ thấy ảnh tình trạng trong lời mời / chi tiết đơn
     const off1 = await h.offer(w);
@@ -161,17 +142,24 @@ describe('App khách: đặt đơn khớp với bộ điều phối và app th�
     assert.equal((await sql('SELECT COUNT(*)::int AS n FROM order_offers WHERE order_id = $1', [oid]))[0].n, before);
     assert.equal(d.status, 'accepted');
     assert.equal(d.searching, null);
-    assert.equal(d.worker.level.key, 'dong');
-    assert.equal(d.worker.has_certificate, false);
+    assert.equal(d.worker.level, undefined); // đã bỏ hạng thợ
 
-    // Thợ làm đơn: kiểm tra an toàn, ảnh trước/sau -> khách thấy
+    // Thợ làm đơn: ảnh trước/sau -> khách thấy
     status(await advance(w, oid, 'on_the_way'), 200);
     status(await advance(w, oid, 'arrived'), 200);
+    // Báo giá phát sinh (lúc đã đến, trước khi sửa); khách từ chối -> thợ làm theo giá cơ bản
+    const q = await api('POST', `/api/worker/orders/${oid}/extra-quotes`, { token: w.token, body: { description: 'Thay dây', amount: 50000 } });
+    status(q, 201);
+    const qid = q.body.extra_quotes.find((x) => x.status === 'pending').id; // API thợ trả lại chi tiết đơn
+    status(await api('POST', `/api/customer/orders/${oid}/quotes/${qid}/reject`, { token: t }), 200);
+    d = (await api('GET', `/api/customer/orders/${oid}`, { token: t })).body;
+    assert.equal(d.extra_quotes[0].status, 'rejected');
+    status(await api('POST', `/api/customer/orders/${oid}/quotes/${qid}/approve`, { token: t }), 404);
+
     status(await advance(w, oid, 'in_progress', { safety_confirmed: true }), 200);
     status(await api('POST', `/api/worker/orders/${oid}/photos`, { token: w.token, body: { kind: 'before', urls: [await h.upload(w.token)] } }), 201);
     status(await api('POST', `/api/worker/orders/${oid}/photos`, { token: w.token, body: { kind: 'after', urls: [await h.upload(w.token)] } }), 201);
     d = (await api('GET', `/api/customer/orders/${oid}`, { token: t })).body;
-    assert.ok(d.safety_checked_at);
     assert.deepEqual(d.photos.map((p) => p.kind), ['before', 'after']);
 
     // Chat có ảnh: khách gửi ảnh, thợ nhận đúng image_url
@@ -183,17 +171,8 @@ describe('App khách: đặt đơn khớp với bộ điều phối và app th�
     const wm = (await api('GET', `/api/worker/orders/${oid}/messages`, { token: w.token })).body;
     assert.equal(wm.at(-1).image_url, chatImg);
 
-    // Báo giá thợ tự rút -> khách thấy trạng thái 'cancelled'
-    const q = await api('POST', `/api/worker/orders/${oid}/extra-quotes`, { token: w.token, body: { description: 'Thay dây', amount: 50000 } });
-    status(q, 201);
-    const qid = q.body.extra_quotes.find((x) => x.status === 'pending').id; // API thợ trả lại chi tiết đơn
-    status(await api('POST', `/api/worker/orders/${oid}/extra-quotes/${qid}/cancel`, { token: w.token }), 200);
-    d = (await api('GET', `/api/customer/orders/${oid}`, { token: t })).body;
-    assert.equal(d.extra_quotes[0].status, 'cancelled');
-    status(await api('POST', `/api/customer/orders/${oid}/quotes/${qid}/approve`, { token: t }), 404);
-
     const pub = (await api('GET', `/api/customer/workers/${w.id}`, { token: t })).body;
-    assert.equal(pub.level.name, 'Thợ Đồng');
+    assert.equal(pub.rating_count, 0);
 
     // Xong việc: không nhận tiền mặt, còn đơn chưa trả thì chưa đặt đơn mới
     status(await advance(w, oid, 'completed'), 200);
@@ -213,21 +192,14 @@ describe('App khách: đặt đơn khớp với bộ điều phối và app th�
     status(await api('POST', '/api/customer/orders', { token: t, body: { service_id: C.SVC, address_id: addr.body.id } }), 201);
   });
 
-  test('lịch hẹn hợp lệ được nhận và thợ huỷ trước khi tới thì đơn quay lại tìm thợ', async () => {
-    C = await h.reset({ mode: 'instant', maxOffers: 1 });
+  test('thợ huỷ trước khi tới thì đơn quay lại tìm thợ, khách huỷ được', async () => {
+    C = await h.reset();
     ADMIN = await h.adminCookie();
-    const cus = await h.customer('Khách Hẹn');
-    const r = await api('POST', '/api/customer/orders', {
-      token: cus.token,
-      body: { service_id: C.SVC, address_id: cus.addressId, scheduled_at: tomorrowAt(10) },
-    });
-    status(r, 201);
-    assert.equal(r.body.status, 'matching');
-    status(await api('POST', `/api/customer/orders/${r.body.id}/cancel`, { token: cus.token, body: { reason: 'Đổi lịch' } }), 200);
-
+    const cus = await h.customer('Khách');
     const w = await h.readyWorker(ADMIN, { name: 'Thợ Huỷ', at: off(0.3, 0.3) });
     const now = await api('POST', '/api/customer/orders', { token: cus.token, body: { service_id: C.SVC, address_id: cus.addressId } });
     const oid = now.body.id;
+    await h.tick();
     const o = await h.offer(w);
     assert.equal(o.order_id, oid);
     status(await api('POST', `/api/worker/offers/${o.id}/accept`, { token: w.token }), 200);

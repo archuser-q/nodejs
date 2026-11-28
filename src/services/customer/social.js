@@ -1,5 +1,5 @@
 /**
- * Xác minh token đăng nhập Google / Facebook ở phía server.  [Thành viên B]
+ * Xác minh token đăng nhập Google / Facebook ở phía server (app khách).
  *
  * App lấy token từ Google/Facebook (expo-auth-session) rồi gửi lên; backend KHÔNG tin thông tin app
  * gửi kèm mà tự hỏi lại Google/Facebook xem token có thật và có đúng ứng dụng của mình không.

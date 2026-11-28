@@ -35,4 +35,3 @@ export const reviews = async (req, res) => {
   res.json({ ...(await finance.reviews(req.user.id, rating, p)), page: p.page, pageSize: p.pageSize });
 };
 
-export const performance = async (req, res) => res.json(await finance.performance(req.user.id));

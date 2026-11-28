@@ -67,28 +67,24 @@ export const getReport = async ({ from, to, groupBy }) => {
       `SELECT u.id, u.full_name,
               COUNT(*)::int AS jobs,
               COALESCE(SUM(o.final_price), 0)::float8 AS revenue,
-              ROUND(AVG(r.rating), 2)::float8 AS avg_rating,
-              w.trust_score::float8 AS trust_score
+              ROUND(AVG(r.rating), 2)::float8 AS avg_rating
        FROM orders o
        JOIN users u ON u.id = o.worker_id
-       JOIN workers w ON w.user_id = o.worker_id
        LEFT JOIN reviews r ON r.order_id = o.id
        WHERE o.status = 'completed' AND ${RANGE}
-       GROUP BY u.id, u.full_name, w.trust_score
+       GROUP BY u.id, u.full_name
        ORDER BY revenue DESC
        LIMIT 10`,
       range,
     ),
+    // [B] Hiệu quả ghép cặp trong kỳ (mỗi nhịp 2 giây, đơn đặt trước được mời thợ điểm cao nhất còn rảnh)
     query(
-      `SELECT o.matching_mode AS mode,
-              COUNT(*)::int AS total_orders,
+      `SELECT COUNT(*)::int AS total_orders,
               COUNT(*) FILTER (WHERE o.status = 'completed')::int AS completed_orders,
               COUNT(*) FILTER (WHERE o.status = 'cancelled' AND o.accepted_at IS NULL)::int AS unmatched_cancelled,
               ROUND(AVG(EXTRACT(EPOCH FROM o.accepted_at - o.created_at) / 60)::numeric, 1)::float8 AS avg_wait_minutes
        FROM orders o
-       WHERE ${RANGE}
-       GROUP BY o.matching_mode
-       ORDER BY o.matching_mode`,
+       WHERE ${RANGE}`,
       range,
     ),
   ]);
@@ -99,6 +95,6 @@ export const getReport = async ({ from, to, groupBy }) => {
     categories: categories.rows,
     cancelReasons: cancelReasons.rows,
     topWorkers: topWorkers.rows,
-    matching: matching.rows,
+    matching: matching.rows[0],
   };
 };

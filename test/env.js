@@ -7,5 +7,3 @@ process.env.CLIENT_ORIGIN ||= 'http://localhost:5173';
 process.env.PORT ||= '0';
 process.env.DISPATCHER_ENABLED = 'false'; // test tự gọi từng bước điều phối
 process.env.MEDIA_DIR = process.env.TEST_MEDIA_DIR || '/tmp/thonhanh-test-media';
-process.env.WITHDRAWAL_AUTO_APPROVE = 'true';
-process.env.SANDBOX_TOPUP = 'true';

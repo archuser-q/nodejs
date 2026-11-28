@@ -1,13 +1,12 @@
 /**
- * Thợ ảo (bot) — giả lập nhiều thợ dùng app để DEMO / KIỂM THỬ khi không đủ điện thoại.  [Thành viên B]
+ * Thợ ảo (bot) — giả lập nhiều thợ dùng app để DEMO / KIỂM THỬ khi không đủ điện thoại.  [B]
  *
  * Mỗi bot đăng nhập và gọi đúng API của app thợ, nên đơn đi qua luồng thật và app khách thấy realtime:
- * nhận offer -> nhận / từ chối -> di chuyển tới khách (gửi vị trí dần dần) -> đến nơi -> chụp ảnh ->
- * xác nhận an toàn -> sửa -> hoàn thành (chờ khách thanh toán qua app).
+ * nhận lời mời -> nhận / bỏ qua -> di chuyển tới khách (gửi vị trí dần dần) -> đến nơi -> chụp ảnh ->
+ * sửa -> hoàn thành (chờ khách thanh toán qua app).
  *
  *   npm run bots                       # 8 bot quanh Hồ Gươm
  *   npm run bots -- --count 12 --accept 0.7 --speed 300 --tick 2
- *   docker compose exec api npm run bots
  *
  * Chỉ dùng các tài khoản thợ ảo tho.ao01..12@thonhanh.vn (tạo bởi npm run seed:demo). Ctrl+C để dừng (bot tắt nhận đơn).
  */
@@ -56,9 +55,9 @@ async function handleOffer(bot) {
   try {
     if (Math.random() < Number(a.accept)) {
       await call('POST', `/api/worker/offers/${offer.id}/accept`, { token: bot.token });
-      log(bot, `NHẬN đơn ${offer.code} (${offer.mode}, điểm ${Number(offer.match_score).toFixed(2)}, ${offer.distance_km} km)`);
+      log(bot, `NHẬN đơn ${offer.code} (điểm ${Number(offer.match_score).toFixed(2)}, ${offer.distance_km} km)`);
     } else {
-      await call('POST', `/api/worker/offers/${offer.id}/reject`, { token: bot.token, body: { reason: Math.random() < 0.5 ? 'Đang bận việc khác' : 'Quá xa' } });
+      await call('POST', `/api/worker/offers/${offer.id}/reject`, { token: bot.token });
       log(bot, `từ chối đơn ${offer.code}`);
     }
   } catch (err) {
@@ -67,9 +66,8 @@ async function handleOffer(bot) {
 }
 
 async function progressJobs(bot) {
-  const { items } = await call('GET', '/api/worker/orders?group=active', { token: bot.token });
-  const done = await call('GET', '/api/worker/orders?group=completed&pageSize=5', { token: bot.token });
-  for (const job of [...items, ...done.items.filter((x) => !x.paid)]) {
+  const { items } = await call('GET', '/api/worker/orders?group=active&pageSize=5', { token: bot.token });
+  for (const job of items) {
     const since = Date.now() - (bot.lastStep.get(job.id) ?? 0);
     const step = async (status, extra = {}) => {
       await call('POST', `/api/worker/orders/${job.id}/status`, { token: bot.token, body: { status, ...extra } });
@@ -77,7 +75,6 @@ async function progressJobs(bot) {
     };
     try {
       if (job.status === 'accepted' && since > 4000) {
-        if (job.scheduled_at && new Date(job.scheduled_at).getTime() - Date.now() > 30 * 60_000) continue;
         await step('on_the_way');
         log(bot, `bắt đầu đi tới đơn ${job.code}`);
       } else if (job.status === 'on_the_way') {
@@ -91,11 +88,12 @@ async function progressJobs(bot) {
           await moveTo(bot, bot.pos[0] + (job.latitude - bot.pos[0]) * f, bot.pos[1] + (job.longitude - bot.pos[1]) * f);
         }
       } else if (job.status === 'arrived' && since > 8000) {
+        const detail = await call('GET', `/api/worker/orders/${job.id}`, { token: bot.token });
+        if (detail.has_pending_quote) continue; // báo giá phát sinh đang chờ khách trả lời
         await call('POST', `/api/worker/orders/${job.id}/photos`, { token: bot.token, body: { kind: 'before', urls: [PHOTO('before')] } }).catch(() => {});
-        await step('in_progress', { safety_confirmed: true });
+        await step('in_progress', { safety_confirmed: true }); // đã kiểm tra an toàn điện
       } else if (job.status === 'in_progress' && since > 15000) {
         const detail = await call('GET', `/api/worker/orders/${job.id}`, { token: bot.token });
-        if (detail.has_pending_quote) continue; // chờ khách duyệt báo giá
         if (detail.needs_after_photo) await call('POST', `/api/worker/orders/${job.id}/photos`, { token: bot.token, body: { kind: 'after', urls: [PHOTO('after')] } });
         await step('completed');
         log(bot, `HOÀN THÀNH đơn ${job.code} (chờ khách thanh toán qua app)`);

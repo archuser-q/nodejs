@@ -1,4 +1,4 @@
-/** App thợ: lời mời nhận đơn, đơn của tôi, ảnh, báo giá, thu tiền, báo cáo sự cố, chat.  [B] */
+/** App thợ: lời mời nhận đơn, đơn của tôi, ảnh, báo giá phát sinh, chat.  [B] */
 import * as jobs from '../../services/worker/job.service.js';
 import * as chat from '../../services/customer/interaction.service.js';
 import { AppError } from '../../utils/AppError.js';
@@ -14,8 +14,7 @@ export const currentOffer = async (req, res) => res.json(await jobs.currentOffer
 export const acceptOffer = async (req, res) => res.json(await jobs.acceptOffer(req.user.id, v.id(req.params.offerId, 'Lời mời')));
 
 export const rejectOffer = async (req, res) => {
-  const reason = v.text(body(req).reason, 'lý do', { max: 255, required: false });
-  await jobs.rejectOffer(req.user.id, v.id(req.params.offerId, 'Lời mời'), reason);
+  await jobs.rejectOffer(req.user.id, v.id(req.params.offerId, 'Lời mời'));
   res.json({ message: 'Đã bỏ qua đơn' });
 };
 
@@ -33,6 +32,7 @@ export const detail = async (req, res) => res.json(await jobs.jobDetail(req.user
 export const advance = async (req, res) => {
   const b = body(req);
   const status = v.oneOf(b.status, ['on_the_way', 'arrived', 'in_progress', 'completed'], 'trạng thái');
+  // Bắt đầu sửa: app gửi safety_confirmed = true khi thợ đã tick đủ các mục an toàn điện
   res.json(await jobs.advanceStatus(req.user.id, orderId(req), status, b.safety_confirmed === true));
 };
 
@@ -53,25 +53,13 @@ export const deletePhoto = async (req, res) => {
 
 export const createQuote = async (req, res) => {
   const b = body(req);
-  const description = v.text(b.description, 'nội dung báo giá', { min: 3, max: 1000 });
+  const description = v.text(b.description, 'nội dung phát sinh', { min: 3, max: 500 });
   const amount = v.int(b.amount, 'số tiền', { min: 1000, max: 50_000_000 });
   res.status(201).json(await jobs.createQuote(req.user.id, orderId(req), description, amount));
 };
 
 export const cancelQuote = async (req, res) => {
   res.json(await jobs.cancelQuote(req.user.id, orderId(req), v.id(req.params.quoteId, 'Báo giá')));
-};
-
-export const report = async (req, res) => {
-  const b = body(req);
-  const reason = v.text(b.reason, 'lý do', { min: 3, max: 150 });
-  const description = v.text(b.description, 'mô tả', { max: 2000, required: false });
-  res.status(201).json(await jobs.createReport(req.user.id, orderId(req), reason, description));
-};
-
-export const reports = async (req, res) => {
-  const p = v.paging(req.query);
-  res.json({ ...(await jobs.listReports(req.user.id, p)), page: p.page, pageSize: p.pageSize });
 };
 
 // ── Chat (dùng chung dịch vụ chat của app khách) ────────────────────────────

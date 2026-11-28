@@ -6,7 +6,6 @@ import app from '../src/app.js';
 import { initSocket } from '../src/realtime/socket.js';
 import { pool, q } from '../src/config/db.js';
 import * as d from '../src/services/matching/dispatch.service.js';
-import { getConfig } from '../src/services/matching/config.js';
 
 let server;
 let base;
@@ -43,8 +42,8 @@ export async function api(method, path, { token, body, cookie, form } = {}) {
 
 export const sql = async (text, params) => (await q(text, params)).rows;
 
-/** Xoá sạch dữ liệu (giữ cấu trúc), nạp danh mục + cấu hình ghép mặc định */
-export async function reset({ mode = 'instant', maxOffers = 2, timeout = 60 } = {}) {
+/** Xoá sạch dữ liệu (giữ cấu trúc), nạp 2 nhóm dịch vụ + 2 dịch vụ + 1 admin */
+export async function reset() {
   const { rows } = await q(
     "SELECT string_agg(format('%I', tablename), ', ') AS t FROM pg_tables WHERE schemaname = 'public' AND tablename NOT IN ('pgmigrations', 'spatial_ref_sys')",
   );
@@ -54,20 +53,9 @@ export async function reset({ mode = 'instant', maxOffers = 2, timeout = 60 } = 
   const [cat2] = await sql("INSERT INTO service_categories (name, sort_order) VALUES ('Đi dây & tủ điện', 2) RETURNING id");
   const [s1] = await sql("INSERT INTO services (category_id, name, base_price, unit, warranty_days) VALUES ($1, 'Sửa chập điện', 250000, 'lần', 30) RETURNING id", [cat.id]);
   const [s2] = await sql("INSERT INTO services (category_id, name, base_price, unit, warranty_days) VALUES ($1, 'Lắp đặt tủ điện', 500000, 'tủ', 90) RETURNING id", [cat2.id]);
-  await setConfig({ mode, maxOffers, timeout });
   const hash = await bcrypt.hash('12345678', 10);
   await sql("INSERT INTO users (email, password_hash, full_name, role) VALUES ('admin@test.vn', $1, 'Admin', 'admin')", [hash]);
   return { CAT: cat.id, CAT2: cat2.id, SVC: s1.id, SVC2: s2.id };
-}
-
-export async function setConfig({ mode = 'instant', maxOffers = 2, timeout = 60, radius = 10, window = 10 } = {}) {
-  await q('UPDATE matching_configs SET is_active = FALSE WHERE is_active');
-  await q(
-    `INSERT INTO matching_configs (name, w_distance, w_trust, w_skill, w_acceptance, w_workload, max_radius_km,
-       offer_timeout_seconds, batch_window_seconds, mode, max_offers, is_active)
-     VALUES ($1, 0.35, 0.30, 0.15, 0.10, 0.10, $2, $3, $4, $5, $6, TRUE)`,
-    [`Test ${mode}`, radius, timeout, window, mode, maxOffers],
-  );
 }
 
 // ── Toạ độ quanh tâm khu vực test (Hồ Gươm) ─────────────────────────────────
@@ -99,13 +87,15 @@ export async function moveAddress(c, [lat, lng]) {
   await api('PATCH', `/api/customer/addresses/${c.addressId}`, { token: c.token, body: { lat, lng } });
 }
 
-export async function order(c, svc, { at, scheduledAt } = {}) {
+/** Khách đặt đơn qua API app khách. tick = true: chạy luôn 1 nhịp điều phối (như sau <= 2 giây ngoài đời) */
+export async function order(c, svc, { at, tick: runTick = true } = {}) {
   if (at) await moveAddress(c, at);
   const r = await api('POST', '/api/customer/orders', {
     token: c.token,
-    body: { service_id: svc, address_id: c.addressId, description: 'Mất điện phòng bếp', ...(scheduledAt ? { scheduled_at: scheduledAt } : {}) },
+    body: { service_id: svc, address_id: c.addressId, description: 'Mất điện phòng bếp' },
   });
   if (r.status !== 201) throw new Error(JSON.stringify(r.body));
+  if (runTick) await tick();
   return r.body.id;
 }
 
@@ -131,7 +121,8 @@ export async function registerWorker(name = 'Thợ Test') {
 }
 
 /** Thợ đi hết onboarding + admin duyệt + bật nhận đơn tại toạ độ cho trước */
-export async function readyWorker(cookie, { name = 'Thợ', at = off(), trust = 0.8, categories, years = 5 } = {}) {
+/** rating = [số sao trung bình, số lượt đánh giá] đặt thẳng vào hồ sơ (mặc định chưa có đánh giá) */
+export async function readyWorker(cookie, { name = 'Thợ', at = off(), rating = null, categories, years = 5 } = {}) {
   const w = await registerWorker(name);
   const t = w.token;
   await api('PATCH', '/api/worker/profile', { token: t, body: { phone: phone(), experience_years: years } });
@@ -146,7 +137,7 @@ export async function readyWorker(cookie, { name = 'Thợ', at = off(), trust = 
   if (sub.status !== 200) throw new Error(JSON.stringify(sub.body));
   const ap = await api('PATCH', `/api/admin/workers/${w.id}/verification`, { cookie, body: { status: 'approved' } });
   if (ap.status !== 200) throw new Error(JSON.stringify(ap.body));
-  await sql('UPDATE workers SET trust_score = $2 WHERE user_id = $1', [w.id, trust]);
+  if (rating) await sql('UPDATE workers SET rating_avg = $2, rating_count = $3 WHERE user_id = $1', [w.id, rating[0], rating[1]]);
   const on = await api('PATCH', '/api/worker/availability', { token: t, body: { online: true, latitude: at[0], longitude: at[1] } });
   if (on.status !== 200) throw new Error(JSON.stringify(on.body));
   return w;
@@ -154,17 +145,10 @@ export async function readyWorker(cookie, { name = 'Thợ', at = off(), trust = 
 
 export const offer = async (w) => (await api('GET', '/api/worker/offers/current', { token: w.token })).body;
 
-/** 1 nhịp điều phối như vòng chạy nền (không có chờ cửa sổ lô) */
-export async function tick({ batch = false } = {}) {
-  const cfg = await getConfig();
+/** 1 nhịp điều phối như vòng chạy nền (dispatcher.js) */
+export async function tick() {
   await d.expireOffers();
-  await d.closeStaleOffers();
-  await d.adoptOrphans(cfg);
-  await d.runDueInstant(cfg);
-  const auto = await d.runAutoRound(cfg);
-  const b = batch ? await d.runBatchRound(cfg) : null;
+  const round = await d.runRound();
   await d.cancelOverdue();
-  return { auto, batch: b };
+  return round;
 }
-
-export { d as dispatch };

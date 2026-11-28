@@ -1,122 +1,64 @@
-# Ghép code phần thành viên B (App thợ + ghép cặp) vào backend chung
+# Phần của thành viên B và những thay đổi các bạn cần biết
 
-Tài liệu dành cho cả nhóm khi gộp 3 phần thành một hệ thống. Nội dung gồm:
-- phần B thêm gì, sửa gì trong code chung;
-- những chỗ 2 bạn còn lại cần sửa hoặc bổ sung để khớp với nhau và đúng thực tế.
+Phần B: **app thợ** (`ReactJS/thonhanh-worker-app`), **thuật toán ghép cặp** (backend `src/algorithms`, `src/services/matching`),
+API `/api/worker`. Quy tắc làm việc chung: `CLAUDE.md`. Bản đồ code: `docs/KIEN_TRUC.md`.
 
-Bản tóm tắt dạng danh sách việc + các quy tắc khi sửa code: `CLAUDE.md` ở thư mục gốc.
+## 1. Đã thống nhất
 
-> **Cập nhật 26/10 (bản gộp cuối):** các việc ở mục 4 đã làm xong, trừ luồng "bảo hành → đơn 0đ" (tình trạng từng mục: `CLAUDE.md` mục 5). Điểm tin cậy do B làm (mục 4 cuối). Code đã sắp lại thư mục, các đường dẫn trong tài liệu này đã sửa theo cấu trúc mới; bản đồ đầy đủ ở `docs/KIEN_TRUC.md`.
+- Chỉ dịch vụ thợ điện (4 nhóm). Không nhận tiền mặt: khách trả MoMo / VNPay → 85 % vào ví thợ → thợ rút về ngân hàng.
+- **1 cách ghép duy nhất, thông số cố định trong code**: mỗi 2 giây xét các đơn đang chờ theo thứ tự đặt
+  (đặt trước xét trước), mỗi đơn mời thợ có điểm phù hợp 5 tiêu chí cao nhất còn rảnh (`docs/MATCHING.md`).
+  Không có trang cấu hình, không có tab Thử nghiệm.
+- **Điểm tin cậy chỉ chạy trong backend** (0,6 × sao làm mượt + 0,4 × tỷ lệ làm trọn đơn), app thợ không hiển thị.
+- **Không đặt lịch hẹn**: đơn nào cũng là gọi thợ ngay.
+- Báo giá phát sinh chỉ lúc thợ **đã đến, trước khi sửa**; khách đồng ý thì cộng vào đơn.
+- Trước khi sửa, thợ phải tick 4 mục **an toàn điện** (lưu `orders.safety_checked_at`).
+- Thợ chưa được duyệt vẫn vào app (màn Hoàn thiện hồ sơ), chỉ không bật nhận đơn được.
+- Backend chạy bằng `npm`; CSDL chạy bằng PostgreSQL cài sẵn hoặc Docker (`docker-compose.yml`, chỉ có CSDL). App thợ chỉ chạy trên điện thoại (Expo Go), không có bản web.
 
-## 1. Phạm vi đã thống nhất
+## 2. Những gì đã bỏ (17–26/11/2026, theo góp ý của giảng viên)
 
-- **Chỉ dịch vụ của thợ điện.** Danh mục là các nhóm chuyên môn trong nghề điện:
-  - Sửa chữa điện
-  - Lắp đặt thiết bị điện
-  - Đồ điện gia dụng
-  - Đi dây & tủ điện
+Giao diện app thợ giữ nguyên bản gốc 15/11, chỉ bỏ các mục dưới đây và các dòng chú thích dài.
 
-  Không có Nước, Điện lạnh, Khoá - cửa, Sơn - chống thấm. Code không gắn cứng tên danh mục; phạm vi do dữ liệu danh mục quyết định.
-- **Khách không chọn chế độ ghép.** Hệ thống tự quyết theo cấu hình admin đang bật, mặc định là `auto` (xem `docs/MATCHING.md`).
-- App thợ v2.x chỉ chạy với backend Node này: cổng 3000, đường dẫn `/api/worker`.
-- **Không nhận tiền mặt.** Mọi đơn khách trả qua MoMo / VNPay (sandbox); trả xong thì 85% vào ví thợ, thợ rút về ngân hàng. Không có nạp ví, không có ví âm. Khách còn đơn chưa trả thì chưa đặt được đơn mới.
-- **Số năm kinh nghiệm của thợ là 1 con số chung** (`workers.experience_years`), áp cho mọi nhóm dịch vụ thợ nhận làm. Cột `worker_skills.years` vẫn giữ (hàm điểm ghép cặp và trang Mô phỏng của admin đọc cột này) nhưng luôn bằng `experience_years`.
-- **Thợ chưa được duyệt vẫn vào được app**, chỉ không bật nhận đơn được (app báo nộp giấy tờ / chờ duyệt). Admin bỏ duyệt thì thợ bị tắt nhận đơn ngay.
-
-## 2. Phần B thêm mới (không đụng code của bạn khác)
-
-| Nhóm | File |
+| Bỏ | Lý do |
 |---|---|
-| Migration | `migrations/1792200000000_worker-app-matching.sql` (có `down`) |
-| Thuật toán | `src/algorithms/` (Hungarian, Greedy, Union-Find, hàm điểm, điểm tin cậy) |
-| Bộ điều phối | `src/services/matching/` (lọc ứng viên, hàng đợi, Greedy / Hungarian / auto, vòng chạy nền, tỷ lệ nhận đơn) |
-| Điểm tin cậy | `src/services/trust/trust.service.js`, `scripts/recalc-trust.js` |
-| API app thợ | `src/routes/worker/`, `src/controllers/worker/`, `src/services/worker/`, `src/middlewares/requireWorker.js` |
-| Dùng chung | `src/routes/upload.routes.js` (`POST /api/uploads`, `/media`), `src/services/shared/mail.service.js`, `src/services/shared/push.service.js` |
-| Admin | `src/routes/admin/dispatch.routes.js` (trạng thái điều phối, đổi chế độ, duyệt rút tiền) |
-| Tiện ích | `src/config/settings.js`, `src/utils/{tx,validate,vn}.js` |
-| Script / test | `scripts/` (seed demo, thợ ảo, khách giả lập, benchmark, khởi động Docker), `test/` |
-| Docker | `Dockerfile`, `docker-compose.yml`, `.dockerignore` |
+| Hạng thợ Đồng / Bạc / Vàng / Kim cương; màn Hiệu suất làm việc | khó giải thích; điểm tin cậy chỉ dùng trong backend |
+| 3 chế độ ghép (tức thời / theo lô / tự động), số thợ mời mỗi đợt | nhiều tham số, khó demo |
+| Trang Ghép cặp của web quản trị (cấu hình trọng số + tab Thử nghiệm) | admin không cần chỉnh |
+| Bảng hàng đợi `order_dispatches` | đơn `matching` chưa có lời mời đang chờ chính là hàng đợi |
+| Đặt lịch hẹn (`orders.scheduled_at`), nhắc lịch, kiểm tra trùng giờ | thêm nhiều nhánh xử lý cho bộ ghép |
+| Bán kính nhận việc riêng của từng thợ | dùng chung bán kính 10 km |
+| Vết di chuyển của thợ (`worker_location_logs`) | chỉ cần vị trí mới nhất để ghép và để khách theo dõi |
+| Cột `workers.is_busy`, `workers.acceptance_rate` | tính lúc cần từ `orders` / `order_offers`, không lưu nên không lệch |
+| Giấy tờ loại "khác" | còn 3 ảnh bắt buộc + chứng chỉ (tối đa 5) |
+| Ví: nạp tiền, điều chỉnh, tự duyệt rút tiền | ví chỉ có `earning` / `withdraw` / `refund`; mọi lệnh rút chờ admin duyệt |
+| Báo cáo sự cố của thợ, Trung tâm trợ giúp, khiếu nại đánh giá | không có quy trình xử lý rõ ở phía admin |
+| Bảng giá vật tư cố định khi báo giá phát sinh | thợ nhập nội dung + số tiền, khách đồng ý là đủ |
+| App thợ: Google / Facebook, push, màn Máy chủ, bản web | không cần cho đồ án |
+| App thợ: phần bảo hành (dòng "Bảo hành … đến …" ở đơn đã xong, thông báo "Khách yêu cầu bảo hành") | thợ không làm gì được với bảo hành; bảo hành do admin xử lý ở trang Khiếu nại |
+| Docker cho backend | backend chạy bằng `npm` đơn giản hơn khi demo; Docker chỉ còn dùng để chạy CSDL (tuỳ chọn) |
+| Hungarian, Greedy, script thực nghiệm (26/11) | thay bằng cách tham lam theo thứ tự đặt: đơn đặt trước xét trước, mời thợ điểm cao nhất còn rảnh; dễ giải thích, đơn đặt trước không bị đơn sau lấy mất thợ |
+| Bảng `worker_bank_accounts` (26/11) | mỗi thợ chỉ 1 tài khoản nên gộp thành 4 cột `bank_*` trong `workers`; API không đổi |
 
-**Migration thêm:**
-- Giá trị enum: `offer_status.cancelled`, `quote_status.cancelled`, `wallet_txn_type.topup` (enum chỉ thêm được không xoá được trong PostgreSQL; từ bản bỏ nạp ví thì không còn dùng).
-- `1792300000000_kinh-nghiem-chung.sql`: đồng bộ `worker_skills.years` = `workers.experience_years` cho dữ liệu cũ.
-- Cột: `workers.submitted_at`, `orders.safety_checked_at`, `order_offers.round/reason`, `matching_configs.mode/max_offers`, `worker_transactions.withdrawal_id`, `complaints.reporter_id`.
-- Bảng: `worker_bank_accounts`, `password_reset_codes`, `order_photos`, `order_dispatches`, `worker_withdrawals`, `worker_location_logs`.
+## 3. CSDL
 
-Migration không đổi hay xoá cột nào có sẵn.
+`migrations/` chỉ có **1 file** `1792500000000_init-schema.sql`. CSDL tạo từ bản trước phải xoá đi tạo lại:
+`npm run db:reset` (tạo lại bảng + dữ liệu mẫu).
 
-## 3. File chung đã sửa
+## 4. API đã đổi (để các bạn đối chiếu)
 
-Mọi chỗ sửa trong các file dưới đây đều có đánh dấu `[B]`. Khi gộp code, giữ nguyên các chỗ này.
+**Web quản trị** — mình đã sửa sẵn trong `ReactJS/dashboard` để không trang nào lỗi:
 
-| File | Sửa gì, vì sao |
-|---|---|
-| `migrations/1792036223715_init-schema.sql` | `CREATE EXTENSION IF NOT EXISTS postgis`: image Docker `postgis/postgis` tạo sẵn extension trong CSDL nên bản cũ báo lỗi "extension already exists" và không tạo được bảng nào |
-| `src/app.js` | gắn `/api/worker`, `/api/uploads`, `/media`, `/api/health`; `CORS_ORIGIN_REGEX` cho bản web của app trên IP LAN |
-| `src/server.js` | bật bộ điều phối chạy nền; tắt gọn khi nhận SIGTERM |
-| `src/services/customer/dispatch.service.js` | thành lớp chuyển tiếp: `dispatchOffers` / `refreshOffers` gọi bộ điều phối của B (bản cũ gửi offer trực tiếp, không có hết hạn hay mời lại) |
-| `src/services/customer/interaction.service.js` | `settlePayment` gọi `recordPaidOrder` (ví thợ, hoa hồng 15 %, chống cộng trùng); chat nhận thêm `image_url`; khách không thấy báo cáo do thợ gửi; `createPayment` bỏ nhánh tiền mặt |
-| `src/controllers/customer/order.controller.js` | phương thức thanh toán chỉ còn `momo`, `vnpay`; gửi `cash` → 400 kèm câu giải thích |
-| `src/services/shared/notify.service.js` | gửi thêm thông báo đẩy (Expo, tắt mặc định) |
-| `src/services/customer/order.service.js` | khi khách huỷ: đóng lời mời với `reason='closed'`, báo `offer:closed` cho app thợ, tính lại cờ bận thay vì đặt thẳng `FALSE`; chặn đặt đơn mới khi còn đơn đã xong chưa thanh toán; `can_pay` không còn phụ thuộc tiền mặt |
-| `src/services/admin/order.service.js` (admin huỷ đơn) | trước đây không báo cho ai: thợ đang trên đường không biết đơn đã huỷ. Nay báo cho khách và thợ, đóng lời mời, tính lại cờ bận |
-| `src/services/matching/candidate.js` | thêm tuỳ chọn `includeBusy` (đơn hẹn giờ), `db` (chạy trong transaction); trả thêm bán kính nhận việc và thời điểm cập nhật vị trí; thợ mới dùng điểm tin cậy trung tính 0,5 |
-| `src/services/admin/matching.service.js`, `src/controllers/admin/matching.controller.js` | form cấu hình nhận thêm `mode`, `max_offers` (không gửi thì giữ nguyên, nên web quản trị cũ vẫn chạy) |
-| `src/controllers/admin/worker.controller.js` | duyệt / từ chối hồ sơ xong thì báo cho thợ; từ chối / bỏ duyệt thì tắt nhận đơn của thợ và thu hồi lời mời đang chờ (trước đây thợ vẫn hiện "Đang nhận đơn") |
-| `src/routes/admin/index.js` | gắn `/admin/dispatch`, `/admin/withdrawals` |
-| `package.json`, `.env.example`, `.gitignore` | thư viện `multer`, `nodemailer`; script demo / test; biến môi trường mới |
+- Bỏ `/api/admin/matching-config` (GET / PUT / sandbox) và `/api/admin/dispatch/status`; xoá trang Ghép cặp và mục menu.
+- Chi tiết đơn: bỏ `trail`, `dispatch`, `scheduled_at` (vẫn còn `offers[]`: thợ, thứ hạng, điểm, kết quả).
+- Bản đồ giám sát: bỏ `scheduled_at`, `dispatch_candidates` (còn `dispatch_offers`, `live_offers`).
+- Thợ: `is_busy`, `acceptance_rate` vẫn trả về nhưng là số tính ra; giấy tờ có 3 loại bắt buộc + `certificate`,
+  mỗi ảnh có `is_current`; thợ đã duyệt gửi ảnh mới thì admin duyệt từng ảnh (duyệt xong ảnh cũ tự xoá).
+- Rút tiền: `/api/admin/withdrawals` (file `src/routes/admin/withdrawal.routes.js`).
+- Giao dịch ví: chỉ `earning`, `withdraw`, `refund`. Thanh toán: chỉ `momo`, `vnpay`.
 
-## 4. Việc cần các bạn làm khi ghép
+**App khách** — mình đã sửa sẵn trong `ReactJS/thonhanh-customer-app`:
 
-> Đã xong khi gộp ngày 26/10, trừ mục 7 (bảo hành) của phần backend chung. Giữ lại để biết lý do từng thay đổi.
-
-### Backend chung và app khách hàng
-
-1. **Dữ liệu mẫu ngoài phạm vi:** xoá các danh mục Nước, Điện lạnh, Đồ gia dụng, Khoá - cửa, Sơn - chống thấm trong `dev-tools/seed_dev.sql` và `scripts/mockData/*.sql`. Dữ liệu mẫu chuẩn là `npm run seed:demo`.
-2. **Bỏ `matching_mode` khi tạo đơn.** Backend đang kiểm tra trường này nhưng không dùng (hệ thống tự chọn). App khách đang gửi cứng `'instant'` ở `BookScreen.tsx`, cần xoá. Kiểu `matching_mode` của đơn trả về chỉ là `'instant' | 'batch'` (chế độ thực tế đã dùng).
-3. **Giờ hẹn quá sát.** Hiện cho hẹn sau 1 phút. Nên yêu cầu ít nhất 60 phút. Đơn cần ngay thì đặt "làm ngay". Hệ thống chỉ tìm thợ cho đơn hẹn tới 15 phút trước giờ hẹn. Có thể giới hạn thêm khung giờ làm việc (ví dụ 7:00–21:00).
-4. **Ảnh tình trạng khi đặt đơn.** Cột `orders.image_urls` đã có nhưng app khách chưa gửi. Thợ điện rất cần ảnh để biết trước phải mang gì. Cách làm: tải ảnh qua `POST /api/uploads` rồi gửi `image_urls` khi tạo đơn. App thợ đã hiển thị sẵn.
-5. **Tài khoản khách còn thiếu** đăng nhập Google / Facebook, quên mật khẩu, đổi mật khẩu, đăng ký thiết bị nhận thông báo đẩy. Phía thợ đã có đủ (`services/worker/auth.service.js`, `social.js`, `/device-tokens`), có thể làm theo cùng cách.
-6. **App khách:** chat cần hiển thị ảnh (hiện chỉ ghi "[Hình ảnh]"); kiểu trạng thái báo giá cần thêm `'cancelled'` (thợ rút báo giá).
-   **Bỏ lựa chọn "Tiền mặt"** ở màn thanh toán (backend đã từ chối `cash`). Khi đặt đơn mà nhận lỗi "Bạn chưa thanh toán đơn ...", đưa khách tới đơn đó để trả.
-   **Mật khẩu khách** hiện chỉ cần ≥ 6 ký tự; nên dùng chung quy tắc của thợ (`password()` trong `src/utils/validate.js`: ≥ 8 ký tự, có chữ và số, chặn mật khẩu quá phổ biến).
-7. **Bảo hành mới dừng ở mức tạo khiếu nại.** Thực tế cần: admin duyệt → tạo đơn bảo hành 0đ giao lại cho đúng thợ cũ, hoặc tìm thợ khác nếu thợ cũ nghỉ. Phía B sẵn sàng làm phần app thợ khi chốt luồng.
-8. **`getOrderDetail` của khách đang ghi CSDL mỗi lần xem** (`refreshOffers`). Có thể bỏ, vì bộ điều phối đã tự nhận các đơn chưa vào hàng đợi.
-9. **Thông báo lỗi trong service admin đang là tiếng Anh** ("Worker not found", "Cannot cancel..."). Nên đổi sang tiếng Việt cho đồng bộ.
-10. **`dev-tools/` còn lệnh `confirm-cash`** (giả lập thợ thu tiền mặt) không còn đúng nghiệp vụ; dùng `npm run demo:customer -- pay <mã đơn>` thay thế. `scripts/mockData/seed_orders.sql` cũng còn sinh thanh toán `cash`.
-11. **`dev-tools/` mở `/api/dev` không cần đăng nhập** khi `NODE_ENV` khác production: ai trong mạng LAN cũng nhận và hoàn thành đơn được. Đã có app thợ và thợ ảo thay thế nên nên xoá thư mục này khi gộp. Image Docker đã loại thư mục này.
-
-### Web quản trị
-
-1. **Chế độ ghép và k:** áp file gợi ý `docs/dashboard-che-do-ghep.patch` (vào thư mục `dashboard`: `git apply <đường dẫn>/dashboard-che-do-ghep.patch`) hoặc tự làm. Backend đã nhận `mode`, `max_offers`.
-2. **Duyệt hồ sơ thợ theo từng giấy tờ.** Hiện từ chối là từ chối toàn bộ giấy tờ, kể cả giấy hợp lệ, nên thợ phải tải lại hết. Nên hiển thị `submitted_at` và xếp hồ sơ chờ duyệt theo thời gian gửi.
-3. **Trang duyệt rút tiền** của thợ (API có sẵn: `GET /api/admin/withdrawals`, `.../approve`, `.../reject`). Trang này cần khi tắt `WITHDRAWAL_AUTO_APPROVE`.
-4. **Khiếu nại:** phân biệt báo cáo do thợ gửi (`reporter_id` khác null, tiêu đề bắt đầu bằng "[Thợ báo cáo]") với khiếu nại của khách.
-5. **Tuỳ chọn:** ô trạng thái bộ điều phối (`GET /api/admin/dispatch/status`).
-   Nhãn "Tiền mặt" ở cột phương thức thanh toán chỉ còn gặp ở đơn cũ, giữ hay bỏ đều được.
-6. Xoá file CV cá nhân (PDF) đang nằm trong `dashboard/src/components/matching`.
-7. Placeholder "VD: Điện lạnh" ở form danh mục nên đổi thành "VD: Sửa chữa điện".
-
-### Điểm tin cậy (Trust Score) — B đã làm
-
-Trước khi gộp, `workers.trust_score` (trọng số 0,30 trong hàm điểm ghép cặp) chưa được ai tính. B đã làm:
-- `src/algorithms/trust.js`: `trust = 0,5 · đánh giá làm mượt Bayes + 0,3 · giữ lời + 0,2 · khiếu nại đúng` (giải thích và ví dụ: `docs/MATCHING.md` mục 7);
-- `src/services/trust/trust.service.js`: tính lại ngay sau mỗi đánh giá, đơn hoàn thành, thợ huỷ đơn đã nhận, admin xử lý xong khiếu nại của khách; ghi `trust_score_history`;
-- app thợ (Hồ sơ → Hiệu suất làm việc) hiện điểm và 3 thành phần.
-
-## 5. Biến môi trường mới
-
-Tất cả đều có mặc định, xem `.env.example`. Hay dùng:
-- `PUBLIC_BASE_URL`
-- `CORS_ORIGIN_REGEX`
-- `LOCATION_MAX_AGE_MINUTES`
-- `DISPATCH_MAX_WAIT_MINUTES`
-- `COMMISSION_RATE`
-- `WITHDRAWAL_AUTO_APPROVE`
-- `TRUST_COLD_START`
-- `GOOGLE_*` / `FACEBOOK_*` / `SMTP_*`
-
-## 6. Đẩy code lên GitHub
-
-Bản gộp cuối được đẩy đè lên nhánh `staging` (cả nhóm đã đồng ý). Từ đây mỗi người làm trên nhánh riêng tách từ `staging` rồi mở Pull Request. Không `push --force`, không `git reset` trên `main` hay nhánh chung.
+- Đặt đơn: bỏ `scheduled_at` (màn Đặt dịch vụ không còn ô chọn giờ hẹn).
+- Đơn đang tìm thợ: `searching = { offers_sent, deadline_at }`.
+- Thợ: bỏ `has_certificate`.

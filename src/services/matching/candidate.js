@@ -1,50 +1,53 @@
-import { pool, sql } from "../../config/db.js";
-import { settings } from "../../config/settings.js";
-
 /**
- * Tìm thợ ứng viên quanh 1 điểm bằng chỉ mục không gian (GiST trên workers.current_location).
- * Dùng chung cho trang "Mô phỏng" của admin và bộ điều phối ghép cặp.
+ * Bước 1 của ghép cặp: lọc thợ có thể nhận 1 đơn — đúng 1 câu SQL (PostGIS).  [B]
  *
- * [B] Thêm 2 tuỳ chọn, mặc định giữ nguyên hành vi cũ:
- *   - includeBusy: đơn hẹn trước thì thợ đang bận việc khác vẫn có thể nhận lịch sau
- *   - db: chạy trong transaction của bộ điều phối (mặc định pool)
- *   và trả thêm service_radius_km, location_updated_at để lọc ràng buộc cứng.
- * [B] Cold start: thợ chưa có đơn hoàn thành, chưa có đánh giá và trust_score chưa được tính (= 0)
- *   thì dùng mức trung tính settings.trustColdStart (mặc định 0.5) khi chấm điểm, cột trust_cold_start = true.
+ * Thợ được xét khi:
+ *   - hồ sơ đã duyệt, tài khoản hoạt động, đang bật nhận đơn
+ *   - làm đúng nhóm dịch vụ của đơn (worker_skills)
+ *   - cách nhà khách không quá 10 km (ST_DWithin, dùng chỉ mục GiST) và vị trí gửi lên trong 10 phút gần đây
+ *   - không bận (không có đơn chưa xong), không đang giữ lời mời khác, chưa từng được mời đơn này
+ * Trả kèm số liệu để chấm điểm ở bước 2 (algorithms/scoring.js).
  */
-export const findCandidates = async ({
-  lat, lng, categoryId, radiusKm, includeOffline = false, includeBusy = false, db = pool,
-}) => {
+import { sql } from '../../config/db.js';
+import { RADIUS_KM } from '../../algorithms/scoring.js';
+import { BUSY_SQL } from '../worker/state.js';
+
+export const LOCATION_MAX_AGE_MINUTES = 10;
+
+export async function findCandidates(db, orderId) {
   const { rows } = await sql(
     db,
-    `WITH origin AS (
-       SELECT ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography AS g
+    `WITH o AS (
+       SELECT o.id, o.location, s.category_id FROM orders o JOIN services s ON s.id = o.service_id WHERE o.id = $1
      )
-     SELECT w.user_id AS id, u.full_name, u.phone, w.is_online, w.is_busy,
-            ST_Distance(w.current_location, origin.g)::float8 AS distance_m,
-            CASE WHEN w.total_jobs = 0 AND w.rating_count = 0 AND w.trust_score = 0
-                 THEN $7::float8 ELSE w.trust_score::float8 END AS trust_score,
-            (w.total_jobs = 0 AND w.rating_count = 0 AND w.trust_score = 0) AS trust_cold_start,
-            w.acceptance_rate::float8 AS acceptance_rate,
-            COALESCE(ws.years, 0) AS skill_years,
-            (SELECT COUNT(*) FROM orders o
-             WHERE o.worker_id = w.user_id
-               AND o.status <> 'cancelled'
-               AND o.created_at >= date_trunc('day', NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh') AT TIME ZONE 'Asia/Ho_Chi_Minh'
-            )::int AS jobs_today,
-            w.service_radius_km::float8 AS service_radius_km,
-            w.location_updated_at
-     FROM workers w
+     SELECT w.user_id AS id, u.full_name,
+            ST_Distance(w.current_location, o.location)::float8 AS distance_m,
+            w.rating_avg::float8 AS rating_avg, w.rating_count,
+            -- Kinh nghiệm: số đơn thợ đã hoàn thành thuộc cùng nhóm dịch vụ với đơn này (hệ thống tự ghi)
+            (SELECT COUNT(*) FROM orders x JOIN services xs ON xs.id = x.service_id
+              WHERE x.worker_id = w.user_id AND x.status = 'completed' AND xs.category_id = o.category_id)::int AS jobs_in_category,
+            -- Lời mời 30 ngày gần nhất: giữ (nhận, không tự huỷ) · tự huỷ (nhận rồi huỷ) · bỏ lỡ (bỏ qua / hết giờ)
+            f30.offers_kept, f30.offers_cancelled, f30.offers_missed,
+            -- Đơn hôm nay (theo giờ Việt Nam), không tính đơn bị huỷ
+            (SELECT COUNT(*) FROM orders x WHERE x.worker_id = w.user_id AND x.status <> 'cancelled'
+               AND x.created_at >= date_trunc('day', NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh') AT TIME ZONE 'Asia/Ho_Chi_Minh')::int AS jobs_today
+     FROM o
+     JOIN worker_skills ws ON ws.category_id = o.category_id
+     JOIN workers w ON w.user_id = ws.worker_id
      JOIN users u ON u.id = w.user_id
-     JOIN worker_skills ws ON ws.worker_id = w.user_id AND ws.category_id = $3
-     CROSS JOIN origin
-     WHERE w.verification_status = 'approved'
-       AND u.status = 'active'
-       AND ($6 OR NOT w.is_busy)
-       AND ($5 OR w.is_online)
-       AND w.current_location IS NOT NULL
-       AND ST_DWithin(w.current_location, origin.g, $4 * 1000)`,
-    [lat, lng, categoryId, radiusKm, includeOffline, includeBusy, settings.trustColdStart],
+     CROSS JOIN LATERAL (
+       SELECT COUNT(*) FILTER (WHERE f.status = 'accepted')::int AS offers_kept,
+              COUNT(*) FILTER (WHERE f.status = 'cancelled')::int AS offers_cancelled,
+              COUNT(*) FILTER (WHERE f.status IN ('rejected', 'expired'))::int AS offers_missed
+       FROM order_offers f WHERE f.worker_id = w.user_id AND f.offered_at >= NOW() - interval '30 days'
+     ) f30
+     WHERE w.verification_status = 'approved' AND u.status = 'active' AND w.is_online
+       AND ST_DWithin(w.current_location, o.location, $2 * 1000)
+       AND w.location_updated_at >= NOW() - make_interval(mins => $3)
+       AND NOT ${BUSY_SQL}
+       AND NOT EXISTS (SELECT 1 FROM order_offers f WHERE f.worker_id = w.user_id AND f.status = 'offered')
+       AND NOT EXISTS (SELECT 1 FROM order_offers f WHERE f.worker_id = w.user_id AND f.order_id = o.id)`,
+    [orderId, RADIUS_KM, LOCATION_MAX_AGE_MINUTES],
   );
   return rows;
-};
+}

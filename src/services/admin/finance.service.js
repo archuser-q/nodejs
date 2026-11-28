@@ -9,7 +9,7 @@ import { query } from '../../config/db.js';
  */
 const VN_DAY = (p) => `(${p}::date)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh'`;
 
-export const TXN_TYPES = ['earning', 'commission', 'topup', 'withdraw', 'refund', 'adjustment'];
+export const TXN_TYPES = ['earning', 'withdraw', 'refund'];
 
 const txnFilter = ({ workerId, type, from, to, search }) => {
   const params = [];
@@ -70,7 +70,7 @@ export const listTransactions = async ({ page, pageSize, ...filter }) => {
   };
 };
 
-export const PAYMENT_METHODS = ['cash', 'momo', 'vnpay'];
+export const PAYMENT_METHODS = ['momo', 'vnpay'];
 export const PAYMENT_STATUSES = ['pending', 'success', 'failed', 'refunded'];
 
 export const listPayments = async ({ method, status, from, to, search, page, pageSize }) => {

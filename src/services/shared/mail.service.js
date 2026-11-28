@@ -1,4 +1,4 @@
-/** Gửi email (mã đặt lại mật khẩu). Chưa cấu hình SMTP thì chỉ ghi ra log.  [Thành viên B] */
+/** Gửi email (mã đặt lại mật khẩu). Chưa cấu hình SMTP thì chỉ ghi ra log.  [B] */
 import nodemailer from 'nodemailer';
 import { settings } from '../../config/settings.js';
 
@@ -15,6 +15,10 @@ export async function sendEmail(to, subject, text) {
     host: settings.smtpHost,
     port: settings.smtpPort,
     secure: settings.smtpPort === 465,
+    // Sai máy chủ thì báo lỗi nhanh, không treo request quên mật khẩu (app chờ tối đa 15 giây)
+    connectionTimeout: 5000,
+    greetingTimeout: 5000,
+    socketTimeout: 8000,
     auth: settings.smtpUser ? { user: settings.smtpUser, pass: settings.smtpPassword } : undefined,
   });
   try {

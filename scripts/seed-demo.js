@@ -1,17 +1,17 @@
 /**
- * Dữ liệu demo cho App Thợ (+ dùng chung cho app khách / web quản trị).  [Thành viên B]
+ * Dữ liệu demo cho App Thợ (+ dùng chung cho app khách / web quản trị).  [B]
  * Chạy nhiều lần không sao (không tạo trùng):  npm run seed:demo
  *
  * Mật khẩu chung: 12345678
- *   tho@thonhanh.vn       thợ đã duyệt (Trần Minh Đức) — có sẵn lịch sử 6 tuần: thu nhập, đánh giá, ví, lịch hẹn
- *   tho2@thonhanh.vn      thợ đã duyệt thứ 2 (Nguyễn Văn Bình) — demo 2 thợ tranh đơn / Hungarian
+ *   tho@thonhanh.vn       thợ đã duyệt (Trần Minh Đức) — có sẵn lịch sử 6 tuần: thu nhập, đánh giá, ví
+ *   tho2@thonhanh.vn      thợ đã duyệt thứ 2 (Nguyễn Văn Bình) — demo 2 thợ tranh đơn
  *   tho.moi@thonhanh.vn   thợ vừa gửi hồ sơ, chờ admin duyệt
  *   khach@thonhanh.vn     khách hàng (SĐT 0912000001), có địa chỉ gần Hồ Gươm
  *   admin@thonhanh.vn     quản trị
  *   tho.ao01..12@thonhanh.vn  12 "thợ ảo" quanh Hồ Gươm cho script bot (npm run bots)
  *
- * Phạm vi nền tảng: CHỈ dịch vụ của thợ điện. Danh mục = các nhóm chuyên môn trong nghề điện, để tiêu chí
- * kỹ năng khi ghép cặp có ý nghĩa (số năm kinh nghiệm tính theo từng nhóm, thợ chỉ nhận đơn thuộc nhóm đã chọn).
+ * Phạm vi nền tảng: CHỈ dịch vụ của thợ điện. Danh mục = 4 nhóm chuyên môn trong nghề điện; thợ chỉ được mời
+ * đơn thuộc nhóm đã chọn.
  */
 import fs from 'fs/promises';
 import path from 'path';
@@ -21,14 +21,9 @@ import { pool, sql } from '../src/config/db.js';
 import { settings } from '../src/config/settings.js';
 import { MEDIA_ROOT } from '../src/routes/upload.routes.js';
 import { recordPaidOrder, addWalletTxn } from '../src/services/worker/finance.service.js';
-import { refreshAvailability } from '../src/services/worker/state.js';
-import { refreshWorkerStats } from '../src/services/matching/stats.js';
-import { recalcAllTrustScores } from '../src/services/trust/trust.service.js';
-import { money } from '../src/utils/vn.js';
 
 const PASSWORD = '12345678';
 const HOAN_KIEM = [21.0285, 105.8542];
-export const DEMO_APPOINTMENT_DESC = 'Lắp quạt trần phòng khách, nhà đã có sẵn móc treo và dây chờ';
 
 // ── Tiện ích ────────────────────────────────────────────────────────────────
 
@@ -69,13 +64,6 @@ const vnMidnight = (t) => {
 const vnWeekday = (t) => (new Date(t + VN).getUTCDay() + 6) % 7; // 0 = Thứ 2, 6 = CN
 const point = (lat, lng) => `SRID=4326;POINT(${lng} ${lat})`;
 
-/** Ngày làm việc kế tiếp lúc 9:30 (bỏ qua Chủ nhật) */
-function nextWorkdayMorning(now = Date.now()) {
-  let day = vnMidnight(now) + 86_400_000;
-  if (vnWeekday(day) === 6) day += 86_400_000;
-  return at(day, 9 * 60 + 30);
-}
-
 // ── Ảnh mẫu ─────────────────────────────────────────────────────────────────
 
 const MEDIA_NAMES = ['id_card_front', 'id_card_back', 'portrait', 'certificate', 'job-before', 'job-after'];
@@ -90,7 +78,7 @@ async function seedMedia() {
   return Object.fromEntries(MEDIA_NAMES.map((n) => [n, `${base}/${n}.png`]));
 }
 
-// ── Danh mục, cấu hình, tài khoản ───────────────────────────────────────────
+// ── Danh mục, tài khoản ───────────────────────────────────────────
 
 const CATEGORIES = [
   ['Sửa chữa điện', 'Mất điện, chập điện, ổ cắm, aptomat, rò điện', 1],
@@ -135,19 +123,6 @@ async function seedCatalog(db) {
   }
 }
 
-/** Chưa có cấu hình nào đang bật -> bật cấu hình "Tự động (hybrid)" (admin đổi lại được ở web quản trị) */
-async function ensureMatchingConfig(db) {
-  const { rows } = await sql(db, 'SELECT id FROM matching_configs WHERE is_active');
-  if (rows.length) return false;
-  await sql(
-    db,
-    `INSERT INTO matching_configs (name, w_distance, w_trust, w_skill, w_acceptance, w_workload, max_radius_km,
-                                   offer_timeout_seconds, batch_window_seconds, mode, max_offers, is_active)
-     VALUES ('Tự động (hybrid)', 0.35, 0.30, 0.15, 0.10, 0.10, 10, 60, 10, 'auto', 1, TRUE)`,
-  );
-  return true;
-}
-
 let HASH;
 async function ensureUser(db, { email, phone, name, role }) {
   HASH ??= await bcrypt.hash(PASSWORD, 10);
@@ -172,14 +147,15 @@ async function ensureWorker(db, media, w) {
   const status = w.approved ? 'approved' : 'pending';
   await sql(
     db,
-    `UPDATE workers SET bio = $2, experience_years = $3, service_radius_km = $4, trust_score = $5,
-       verification_status = $6::verification_status,
-       verified_at = CASE WHEN $6::verification_status = 'approved' THEN NOW() END, submitted_at = NOW(),
-       current_location = $7::geography, location_updated_at = NOW(), is_online = FALSE, is_busy = FALSE
+    `UPDATE workers SET bio = $2, experience_years = $3,
+       verification_status = $4::verification_status,
+       verified_at = CASE WHEN $4::verification_status = 'approved' THEN NOW() END, submitted_at = NOW(),
+       current_location = $5::geography, location_updated_at = NOW(), is_online = FALSE
      WHERE user_id = $1`,
-    [id, w.bio, w.exp, w.radius ?? 10, w.trust, status, point(w.lat, w.lng)],
+    [id, w.bio, w.exp, status, point(w.lat, w.lng)],
   );
-  for (const t of ['id_card_front', 'id_card_back', 'portrait', 'certificate']) {
+  // Thợ đã duyệt có thêm 1 ảnh chứng chỉ (không bắt buộc)
+  for (const t of w.approved ? ['id_card_front', 'id_card_back', 'portrait', 'certificate'] : ['id_card_front', 'id_card_back', 'portrait']) {
     await sql(
       db,
       `INSERT INTO worker_documents (worker_id, doc_type, file_url, status, reviewed_at)
@@ -187,20 +163,19 @@ async function ensureWorker(db, media, w) {
       [id, t, media[t], status],
     );
   }
-  // Số năm kinh nghiệm là con số chung, áp dụng cho mọi nhóm dịch vụ thợ nhận làm
   for (const cat of w.skills) {
     await sql(
       db,
-      `INSERT INTO worker_skills (worker_id, category_id, years) SELECT $1, id, $3 FROM service_categories WHERE name = $2
+      `INSERT INTO worker_skills (worker_id, category_id) SELECT $1, id FROM service_categories WHERE name = $2
        ON CONFLICT DO NOTHING`,
-      [id, cat, w.exp],
+      [id, cat],
     );
   }
   if (w.approved) {
     await sql(
       db,
-      `INSERT INTO worker_bank_accounts (worker_id, bank_name, account_number, account_holder) VALUES ($1, $2, $3, $4)
-       ON CONFLICT DO NOTHING`,
+      `UPDATE workers SET bank_name = $2, bank_account_number = $3, bank_account_holder = $4, bank_updated_at = NOW()
+       WHERE user_id = $1`,
       [id, w.bank ?? 'Vietcombank', `00110045670${w.phone.slice(-2)}`, w.name.toUpperCase()],
     );
   }
@@ -215,7 +190,7 @@ const randomAround = (r, [lat, lng], maxKm) => {
 
 // ── Lịch sử làm việc cho thợ demo ───────────────────────────────────────────
 
-const STREETS = [
+export const STREETS = [
   ['Hàng Bài', 'Hoàn Kiếm', 21.0245, 105.852], ['Tràng Tiền', 'Hoàn Kiếm', 21.0247, 105.8556],
   ['Hàng Gai', 'Hoàn Kiếm', 21.0315, 105.85], ['Hàng Bông', 'Hoàn Kiếm', 21.03, 105.8465],
   ['Hàng Bạc', 'Hoàn Kiếm', 21.034, 105.853], ['Lương Văn Can', 'Hoàn Kiếm', 21.033, 105.8505],
@@ -271,23 +246,24 @@ const REVIEWS = {
 function address(r, near, maxKm) {
   const close = STREETS.filter((s) => Math.abs(s[2] - near[0]) * 111 + Math.abs(s[3] - near[1]) * 104 <= maxKm * 1.4);
   const [street, district, lat, lng] = r.pick(close.length ? close : STREETS);
-  return [`Số ${r.int(2, 160)} ${street}, ${district}, Hà Nội`, lat + r.uniform(-0.0015, 0.0015), lng + r.uniform(-0.0015, 0.0015)];
+  // lệch tối đa ~50 m quanh đoạn phố để địa chỉ chữ và điểm trên bản đồ không cách xa nhau
+  return [`Số ${r.int(2, 160)} ${street}, ${district}, Hà Nội`, lat + r.uniform(-0.0004, 0.0004), lng + r.uniform(-0.0004, 0.0004)];
 }
 
 async function insertOrder(db, o) {
   const { rows } = await sql(
     db,
     `WITH nid AS (SELECT nextval(pg_get_serial_sequence('orders', 'id')) AS id)
-     INSERT INTO orders (id, code, customer_id, worker_id, service_id, address_text, location, description, scheduled_at,
-                         status, matching_mode, estimated_price, extra_amount, final_price, accepted_at, started_at,
-                         completed_at, warranty_until, safety_checked_at, created_at, updated_at)
-     SELECT nid.id, 'TN' || to_char($15::timestamptz AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYMMDD') || lpad(nid.id::text, 6, '0'),
-            $1, $2, $3, $4, $5::geography, $6, $7, $8, 'instant', $9, $10, $11, $12, $13, $14,
-            CASE WHEN $16::int > 0 AND $14::timestamptz IS NOT NULL THEN $14::timestamptz + make_interval(days => $16) END,
-            $13, $15, COALESCE($14, $15)
+     INSERT INTO orders (id, code, customer_id, worker_id, service_id, address_text, location, description,
+                         status, estimated_price, extra_amount, final_price, accepted_at, started_at,
+                         completed_at, warranty_until, created_at, updated_at)
+     SELECT nid.id, 'TN' || lpad(nid.id::text, GREATEST(5, length(nid.id::text)), '0'),
+            $1, $2, $3, $4, $5::geography, $6, $7, $8, $9, $10, $11, $12, $13,
+            CASE WHEN $15::int > 0 AND $13::timestamptz IS NOT NULL THEN $13::timestamptz + make_interval(days => $15) END,
+            $14, COALESCE($13, $14)
      FROM nid RETURNING id, code`,
     [
-      o.customer_id, o.worker_id, o.service_id, o.address, point(o.lat, o.lng), o.description, o.scheduled_at, o.status,
+      o.customer_id, o.worker_id, o.service_id, o.address, point(o.lat, o.lng), o.description, o.status,
       o.estimated, o.extra ?? 0, o.final ?? null, o.accepted_at, o.started_at ?? null, o.completed_at ?? null, o.created_at,
       o.warranty_days ?? 0,
     ],
@@ -322,11 +298,12 @@ async function seedHistory(db, media, workerId, { days, perDay, seed, todayJobs 
   const weights = svcs.map((s) => SERVICE_WEIGHTS[s.name] ?? 1);
   const { rows: otherRows } = await sql(
     db,
-    "SELECT id FROM orders WHERE worker_id IS NOT NULL AND worker_id <> $1 AND created_at >= NOW() - make_interval(days => $2) ORDER BY id",
+    "SELECT id, created_at FROM orders WHERE worker_id IS NOT NULL AND worker_id <> $1 AND created_at >= NOW() - make_interval(days => $2) ORDER BY id",
     [workerId, days],
   );
-  const others = otherRows.map((x) => x.id).sort(() => r.next() - 0.5);
-  const { rows: bankRows } = await sql(db, 'SELECT bank_name, account_number, account_holder FROM worker_bank_accounts WHERE worker_id = $1', [workerId]);
+  const others = otherRows.sort(() => r.next() - 0.5);
+  const { rows: bankRows } = await sql(db, `SELECT bank_name, bank_account_number AS account_number, bank_account_holder AS account_holder
+     FROM workers WHERE user_id = $1 AND bank_name IS NOT NULL`, [workerId]);
   const bank = bankRows[0];
   const completed = [];
 
@@ -347,7 +324,7 @@ async function seedHistory(db, media, workerId, { days, perDay, seed, todayJobs 
            VALUES ($1, $2, $3, $4, $5, 'completed', $6, $7, $7) RETURNING id`,
           [workerId, amount, bank.bank_name, bank.account_number, bank.account_holder, `SANDBOX-WD-${r.hex(10)}`, when],
         );
-        await addWalletTxn(db, { workerId, type: 'withdraw', amount: -amount, withdrawalId: wd[0].id, note: `Rút tiền về ${bank.bank_name} ****${bank.account_number.slice(-4)}`, at: when });
+        await addWalletTxn(db, { workerId, type: 'withdraw', amount: -amount, withdrawalId: wd[0].id, note: `${bank.bank_name} ****${bank.account_number.slice(-4)}`, at: when });
       }
       continue;
     }
@@ -366,10 +343,9 @@ async function seedHistory(db, media, workerId, { days, perDay, seed, todayJobs 
       const svc = r.weighted(svcs, weights);
       const [addr, lat, lng] = address(r, base, 3.5);
       const customer = r.pick(customers).id;
-      const scheduled = r.next() < 0.18;
-      const created = start - (scheduled ? r.int(5, 30) * 3600_000 : r.int(12, 35) * MIN);
+      const created = start - r.int(12, 35) * MIN;
       const accepted = created + r.int(20, 75) * 1000;
-      const onWay = scheduled ? start - r.int(15, 30) * MIN : accepted + r.int(2, 6) * MIN;
+      const onWay = accepted + r.int(2, 6) * MIN;
       const arrived = onWay + r.int(8, 24) * MIN;
       const working = arrived + r.int(3, 10) * MIN;
       const finished = working + r.int(25, 95) * MIN;
@@ -384,14 +360,14 @@ async function seedHistory(db, media, workerId, { days, perDay, seed, todayJobs 
       }
       const o = await insertOrder(db, {
         customer_id: customer, worker_id: workerId, service_id: svc.id, address: addr, lat, lng,
-        description: r.pick(DESCRIPTIONS[svc.name] ?? ['Cần thợ kiểm tra']), scheduled_at: scheduled ? new Date(start) : null,
+        description: r.pick(DESCRIPTIONS[svc.name] ?? ['Cần thợ kiểm tra']),
         status: 'completed', estimated, extra, final: estimated + extra, accepted_at: new Date(accepted),
         started_at: new Date(working), completed_at: new Date(finished), created_at: new Date(created), warranty_days: svc.warranty_days,
       });
       await sql(
         db,
-        `INSERT INTO order_offers (order_id, worker_id, mode, score, distance_km, rank_position, round, status, offered_at, expires_at, responded_at)
-         VALUES ($1, $2, 'instant', $3, $4, 1, 1, 'accepted', $5, $6, $7)`,
+        `INSERT INTO order_offers (order_id, worker_id, score, distance_km, rank_position, status, offered_at, expires_at, responded_at)
+         VALUES ($1, $2, $3, $4, 1, 'accepted', $5, $6, $7)`,
         [o.id, workerId, r.uniform(0.72, 0.95).toFixed(5), r.uniform(0.4, 3.2).toFixed(3), new Date(created), new Date(created + 60_000), new Date(accepted)],
       );
       const steps = [
@@ -429,48 +405,29 @@ async function seedHistory(db, media, workerId, { days, perDay, seed, todayJobs 
           o.id, customer, workerId, rating, r.pick(REVIEWS[rating]), when,
         ]);
       }
-      completed.push({ ...o, finished, total: estimated + extra });
+      completed.push(o);
     }
 
-    // Vài lời mời đã bỏ qua / hết giờ trong ngày (tỷ lệ nhận đơn giống thật)
+    // Vài lời mời thợ đã bỏ qua (tỷ lệ nhận đơn giống thật): mời đúng lúc khách đặt đơn của thợ khác,
+    // thợ bỏ qua sau 10 giây, rồi đơn mới được mời tiếp cho thợ đã nhận.
     for (let k = r.pick([0, 0, 0, 1]); k > 0 && others.length; k--) {
-      const oid = others.pop();
-      const t = day + (r.int(8, 20) * 60 + r.int(0, 59)) * MIN;
-      if (t >= now) continue;
-      const status = r.pick(['rejected', 'expired']);
-      await sql(
+      const other = others.pop();
+      const t = new Date(other.created_at).getTime();
+      const { rowCount } = await sql(
         db,
-        `INSERT INTO order_offers (order_id, worker_id, mode, score, distance_km, rank_position, round, status, offered_at, expires_at, responded_at, reason)
-         VALUES ($1, $2, 'instant', $3, $4, 2, 1, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING`,
-        [
-          oid, workerId, r.uniform(0.6, 0.85).toFixed(5), r.uniform(1, 4.5).toFixed(3), status, new Date(t), new Date(t + 60_000),
-          new Date(status === 'expired' ? t + 60_000 : t + 25_000), status === 'rejected' ? r.pick(['Đang bận việc khác', 'Quá xa', null]) : null,
-        ],
+        `INSERT INTO order_offers (order_id, worker_id, score, distance_km, rank_position, status, offered_at, expires_at, responded_at)
+         VALUES ($1, $2, $3, $4, 1, 'rejected', $5, $6, $7) ON CONFLICT DO NOTHING`,
+        [other.id, workerId, r.uniform(0.6, 0.85).toFixed(5), r.uniform(1, 4.5).toFixed(3), new Date(t), new Date(t + 60_000), new Date(t + 10_000)],
       );
+      if (rowCount) {
+        await sql(db, "UPDATE order_offers SET offered_at = $2, expires_at = $3 WHERE order_id = $1 AND status = 'accepted'", [
+          other.id, new Date(t + 12_000), new Date(t + 72_000),
+        ]);
+      }
     }
   }
 
-  // Lịch hẹn sắp tới: 9:30 sáng ngày làm việc kế tiếp
-  const start = nextWorkdayMorning(now);
-  const { rows: fanRows } = await sql(db, "SELECT id, name, base_price, warranty_days FROM services WHERE name = 'Lắp quạt trần' LIMIT 1");
-  const fan = fanRows[0] ?? svcs[0];
-  const [addr, lat, lng] = address(r, base, 2.5);
-  const createdUp = now - 3 * 3600_000;
-  const up = await insertOrder(db, {
-    customer_id: r.pick(customers).id, worker_id: workerId, service_id: fan.id, address: addr, lat, lng, description: DEMO_APPOINTMENT_DESC,
-    scheduled_at: start, status: 'accepted', estimated: fan.base_price, accepted_at: new Date(createdUp + 40_000), created_at: new Date(createdUp),
-  });
-  await sql(
-    db,
-    `INSERT INTO order_offers (order_id, worker_id, mode, score, distance_km, rank_position, round, status, offered_at, expires_at, responded_at)
-     VALUES ($1, $2, 'instant', 0.88123, 1.64, 1, 1, 'accepted', $3, $4, $5)`,
-    [up.id, workerId, new Date(createdUp), new Date(createdUp + 60_000), new Date(createdUp + 40_000)],
-  );
-  await addHist(db, up.id, null, 'pending', null, new Date(createdUp), 'Khách tạo đơn');
-  await addHist(db, up.id, 'pending', 'matching', null, new Date(createdUp), 'Bắt đầu tìm thợ');
-  await addHist(db, up.id, 'matching', 'accepted', workerId, new Date(createdUp + 40_000), 'Thợ nhận đơn');
-
-  // Chỉ số của thợ: số đơn, điểm đánh giá trung bình (điểm tin cậy tính lại ở cuối, xem recalcAllTrustScores)
+  // Chỉ số của thợ: số đơn, số sao trung bình + số lượt đánh giá (dùng trong tiêu chí "Tin cậy" khi ghép)
   await sql(
     db,
     `UPDATE workers w SET total_jobs = s.jobs, rating_count = s.cnt, rating_avg = COALESCE(ROUND(s.avg, 2), 0)
@@ -480,36 +437,7 @@ async function seedHistory(db, media, workerId, { days, perDay, seed, todayJobs 
     [workerId],
   );
 
-  // Thông báo gần đây (đa phần đã đọc)
-  const notes = [[`Lịch hẹn mới: ${fan.name}`, `Hẹn ${new Date(start).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' })} tại ${addr}`, 'order', { order_id: up.id }, new Date(createdUp + 40_000), false]];
-  for (const o of completed.slice(-4)) {
-    notes.push(['Đơn đã được thanh toán', `Đơn ${o.code}: ${money(o.total)}`, 'payment', { order_id: o.id }, new Date(o.finished + 8 * MIN), true]);
-  }
-  const { rows: lastReview } = await sql(db, 'SELECT order_id, rating, comment, created_at FROM reviews WHERE worker_id = $1 ORDER BY created_at DESC LIMIT 1', [workerId]);
-  if (lastReview[0]) {
-    const lr = lastReview[0];
-    notes.push([`Bạn nhận được đánh giá ${lr.rating} sao`, lr.comment, 'review', { order_id: lr.order_id }, lr.created_at, false]);
-  }
-  for (const [title, body, type, data, when, read] of notes) {
-    await sql(db, 'INSERT INTO notifications (user_id, title, body, type, data, is_read, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)', [
-      workerId, title, body, type, data, read, when,
-    ]);
-  }
   return completed.length;
-}
-
-/** Lịch hẹn mẫu là "sáng mai 9:30" tính từ ngày seed; vài hôm sau sẽ quá giờ mà vẫn "đã nhận" -> thợ demo bị tính bận.
- *  Mỗi lần seed (Docker khởi động), dời các lịch mẫu đã quá giờ sang 9:30 ngày làm việc kế tiếp. */
-async function refreshDemoAppointments(db) {
-  const { rows } = await sql(
-    db,
-    `UPDATE orders SET scheduled_at = $2, updated_at = NOW()
-     WHERE description = $1 AND status = 'accepted' AND scheduled_at < NOW()
-     RETURNING worker_id`,
-    [DEMO_APPOINTMENT_DESC, nextWorkdayMorning()],
-  );
-  for (const r of rows) await refreshAvailability(db, r.worker_id);
-  return rows.length;
 }
 
 // ── Chạy ────────────────────────────────────────────────────────────────────
@@ -521,23 +449,22 @@ export async function seedDemo() {
   try {
     await client.query('BEGIN');
     await seedCatalog(client);
-    if (await ensureMatchingConfig(client)) log.push("bật cấu hình ghép 'Tự động (hybrid)'");
 
     await ensureUser(client, { email: 'admin@thonhanh.vn', phone: '0900000000', name: 'Quản trị viên', role: 'admin' });
     const [lat, lng] = HOAN_KIEM;
     const tho = await ensureWorker(client, media, {
       email: 'tho@thonhanh.vn', phone: '0987000001', name: 'Trần Minh Đức', approved: true, lat: lat + 0.006, lng: lng + 0.004,
-      trust: 0.92, exp: 8, bio: 'Thợ điện dân dụng 8 năm, chuyên sửa chập điện, thay aptomat, lắp đèn.',
+      exp: 8, bio: 'Thợ điện dân dụng 8 năm, chuyên sửa chập điện, thay aptomat, lắp đèn.',
       skills: ['Sửa chữa điện', 'Lắp đặt thiết bị điện', 'Đồ điện gia dụng'],
     });
     const tho2 = await ensureWorker(client, media, {
       email: 'tho2@thonhanh.vn', phone: '0987000002', name: 'Nguyễn Văn Bình', approved: true, lat: lat - 0.01, lng: lng + 0.008,
-      trust: 0.85, exp: 5, bio: 'Lắp đặt điện nhà mới, đi dây âm tường, tủ điện.', bank: 'Techcombank',
+      exp: 5, bio: 'Lắp đặt điện nhà mới, đi dây âm tường, tủ điện.', bank: 'Techcombank',
       skills: ['Đi dây & tủ điện', 'Lắp đặt thiết bị điện', 'Sửa chữa điện'],
     });
     await ensureWorker(client, media, {
       email: 'tho.moi@thonhanh.vn', phone: '0987000003', name: 'Lê Quang Minh', approved: false, lat: lat + 0.012, lng: lng - 0.006,
-      trust: 0, exp: 2, bio: 'Thợ mới đăng ký.', skills: ['Sửa chữa điện', 'Lắp đặt thiết bị điện'],
+      exp: 2, bio: 'Thợ mới đăng ký.', skills: ['Sửa chữa điện', 'Lắp đặt thiết bị điện'],
     });
 
     // Thợ ảo cho script bot: rải trong 3 km quanh Hồ Gươm
@@ -554,7 +481,7 @@ export async function seedDemo() {
       await ensureWorker(client, media, {
         email: `tho.ao${String(i).padStart(2, '0')}@thonhanh.vn`, phone: `09860000${String(i).padStart(2, '0')}`,
         name: `${LAST[i % LAST.length]} Văn ${FIRST[i - 1]}`, approved: true, lat: blat, lng: blng,
-        trust: Number(r.uniform(0.55, 0.95).toFixed(4)), exp: r.int(1, 12), bio: 'Thợ ảo (bot) phục vụ demo.', skills,
+        exp: r.int(1, 12), bio: 'Thợ ảo (bot) phục vụ demo.', skills,
       });
     }
 
@@ -566,7 +493,7 @@ export async function seedDemo() {
         client,
         `INSERT INTO customer_addresses (customer_id, label, address_text, location, is_default)
          VALUES ($1, 'Nhà', '15 Hàng Bài, Hoàn Kiếm, Hà Nội', $2::geography, TRUE)`,
-        [khach, point(lat - 0.004, lng + 0.002)],
+        [khach, point(21.0243, 105.8524)], // đúng vị trí số 15 Hàng Bài để bản đồ / dẫn đường khớp địa chỉ chữ
       );
     }
     const CUSTOMERS = ['Phạm Thị Lan', 'Đỗ Minh Tuấn', 'Vũ Thu Trang', 'Hoàng Văn Nam', 'Bùi Thị Mai', 'Lê Hoàng Long', 'Ngô Thị Hương',
@@ -579,16 +506,6 @@ export async function seedDemo() {
     const h1 = await seedHistory(client, media, tho, { days: 42, perDay: [2, 3, 3, 4], seed: 11, todayJobs: 2 });
     const h2 = await seedHistory(client, media, tho2, { days: 28, perDay: [1, 2, 2, 3], seed: 22, todayJobs: 1 });
     if (h1 || h2) log.push(`lịch sử demo: tho@ ${h1} đơn, tho2@ ${h2} đơn`);
-    const { rows: allWorkers } = await sql(client, "SELECT user_id FROM workers");
-    await refreshWorkerStats(client, allWorkers.map((w) => w.user_id));
-    // Điểm tin cậy của thợ có lịch sử demo tính đúng bằng công thức thật (algorithms/trust.js);
-    // thợ ảo chưa có lịch sử giữ điểm đặt sẵn ở trên để demo ghép cặp có thợ điểm cao / thấp
-    if (h1 || h2) {
-      const t = await recalcAllTrustScores(client, 'seed');
-      log.push(`tính điểm tin cậy cho ${t.updated} thợ có lịch sử`);
-    }
-    const moved = await refreshDemoAppointments(client);
-    if (moved) log.push(`dời ${moved} lịch hẹn mẫu đã quá giờ sang sáng ngày làm việc kế tiếp`);
     await client.query('COMMIT');
   } catch (err) {
     await client.query('ROLLBACK');
@@ -603,7 +520,7 @@ export async function seedDemo() {
   );
 }
 
-// Chạy trực tiếp (npm run seed:demo), không chạy khi được import (docker-start.js). So sánh dạng URL để đúng cả trên Windows.
+// Chạy trực tiếp (npm run seed:demo), không chạy khi được import (demo-customer.js lấy mô tả mẫu). So sánh dạng URL để đúng cả trên Windows.
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   seedDemo()
     .then(() => pool.end())

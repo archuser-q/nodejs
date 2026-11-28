@@ -1,5 +1,5 @@
 /**
- * Thông báo đẩy qua Expo Push (app thợ / app khách bản build có đăng ký token).  [Thành viên B]
+ * Thông báo đẩy qua Expo Push (app thợ / app khách bản build có đăng ký token).  [B]
  * Tắt mặc định (PUSH_ENABLED=false): Expo Go không nhận được push, thông báo trong app vẫn đủ dùng.
  */
 import { q } from '../../config/db.js';

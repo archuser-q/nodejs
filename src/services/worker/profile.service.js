@@ -1,5 +1,10 @@
 /**
- * App thợ: hồ sơ, kỹ năng, giấy tờ xác minh, tài khoản ngân hàng, bật/tắt nhận đơn, vị trí, trang chủ.  [Thành viên B]
+ * App thợ: hồ sơ, nhóm dịch vụ, giấy tờ xác minh, tài khoản ngân hàng, bật/tắt nhận đơn, vị trí, trang chủ.  [B]
+ *
+ * Giấy tờ: 3 ảnh bắt buộc (CCCD 2 mặt, chân dung) + chứng chỉ không bắt buộc (tối đa 5).
+ *  - Hồ sơ chưa duyệt: thêm / thay / xoá ảnh tuỳ ý (đang chờ duyệt mà xoá ảnh bắt buộc thì phải gửi lại hồ sơ).
+ *  - Hồ sơ đã duyệt: vẫn gửi được ảnh mới; ảnh cũ còn hiệu lực tới khi admin duyệt ảnh mới (ảnh cũ bị xoá).
+ *    Ảnh bắt buộc đã duyệt chỉ thay được, không xoá được (xoá đi thì hồ sơ mất điều kiện duyệt).
  */
 import { pool, q, sql } from '../../config/db.js';
 import { settings } from '../../config/settings.js';
@@ -8,11 +13,11 @@ import { transaction } from '../../utils/tx.js';
 import { emitToUser } from '../../realtime/socket.js';
 import { USER_FIELDS } from '../../middlewares/requireCustomer.js';
 import { notify } from '../shared/notify.service.js';
-import { getConfig } from '../matching/config.js';
-import { withdrawWorkerOffers } from '../matching/dispatch.service.js';
+import { closeWorkerOffers } from '../matching/dispatch.service.js';
+import { LOCATION_MAX_AGE_MINUTES } from '../matching/candidate.js';
+import { acceptanceRate } from '../../algorithms/scoring.js';
 import { getBank, incomeBetween } from './finance.service.js';
-import { workerLevel } from './level.js';
-import { INFLIGHT_STATUSES, OPEN_JOB_STATUSES, availabilityOf, refreshAvailability } from './state.js';
+import { BUSY_SQL, OPEN_JOB_STATUSES, availabilityOf } from './state.js';
 import { DAY, vnDayStart } from './time.js';
 
 export const REQUIRED_DOCS = ['id_card_front', 'id_card_back', 'portrait'];
@@ -21,15 +26,21 @@ export const DOC_LABEL = {
   id_card_front: 'CCCD mặt trước',
   id_card_back: 'CCCD mặt sau',
   portrait: 'Ảnh chân dung',
-  certificate: 'Chứng chỉ nghề',
+  certificate: 'Chứng chỉ / giấy tờ khác',
 };
 const MAX_CERTIFICATES = 5;
-const LOCATION_LOG_EVERY_SECONDS = 20;
+const DOC_FIELDS = 'id, doc_type, file_url, status, reject_reason, created_at, reviewed_at';
 
+// "Bận", tỷ lệ nhận đơn, tỷ lệ huỷ không lưu thành cột: tính từ orders / order_offers (lời mời 30 ngày gần nhất)
 const WORKER_FIELDS = `w.user_id, w.bio, w.experience_years, w.verification_status, w.verification_note, w.submitted_at,
-  w.is_online, w.is_busy, w.service_radius_km, w.rating_avg, w.rating_count, w.trust_score, w.total_jobs,
-  w.acceptance_rate, w.cancel_rate, w.wallet_balance, w.location_updated_at,
-  ST_Y(w.current_location::geometry) AS latitude, ST_X(w.current_location::geometry) AS longitude`;
+  w.is_online, ${BUSY_SQL} AS is_busy, w.rating_avg, w.rating_count, w.total_jobs, w.wallet_balance, w.location_updated_at,
+  ST_Y(w.current_location::geometry) AS latitude, ST_X(w.current_location::geometry) AS longitude,
+  (SELECT COUNT(*) FROM order_offers f WHERE f.worker_id = w.user_id AND f.offered_at >= NOW() - interval '30 days'
+     AND f.status IN ('accepted', 'cancelled'))::int AS offers_taken,
+  (SELECT COUNT(*) FROM order_offers f WHERE f.worker_id = w.user_id AND f.offered_at >= NOW() - interval '30 days'
+     AND f.status IN ('rejected', 'expired'))::int AS offers_missed,
+  (SELECT COUNT(*) FROM order_offers f WHERE f.worker_id = w.user_id AND f.offered_at >= NOW() - interval '30 days'
+     AND f.status = 'cancelled')::int AS offers_cancelled`;
 
 // ── Dùng chung ──────────────────────────────────────────────────────────────
 
@@ -51,16 +62,13 @@ const locationOf = (w) =>
     ? null
     : { latitude: w.latitude, longitude: w.longitude, updated_at: w.location_updated_at };
 
-export const isLocationFresh = (w) => {
-  if (!w.location_updated_at || w.latitude === null) return false;
-  if (!settings.locationMaxAgeMinutes) return true;
-  return Date.now() - new Date(w.location_updated_at).getTime() <= settings.locationMaxAgeMinutes * 60_000;
-};
+export const isLocationFresh = (w) =>
+  !!w.location_updated_at && w.latitude !== null && Date.now() - new Date(w.location_updated_at).getTime() <= LOCATION_MAX_AGE_MINUTES * 60_000;
 
 async function skillsOf(db, workerId) {
   const { rows } = await sql(
     db,
-    `SELECT ws.category_id, c.name AS category_name, ws.years,
+    `SELECT ws.category_id, c.name AS category_name,
             (SELECT COUNT(*) FROM services s WHERE s.category_id = c.id AND s.is_active)::int AS service_count
      FROM worker_skills ws JOIN service_categories c ON c.id = ws.category_id
      WHERE ws.worker_id = $1 ORDER BY c.sort_order, c.name`,
@@ -69,13 +77,11 @@ async function skillsOf(db, workerId) {
   return rows;
 }
 
+/** Giấy tờ của thợ, mới -> cũ */
 async function documentsOf(db, workerId) {
-  const { rows } = await sql(
-    db,
-    `SELECT id, doc_type, file_url, status, reject_reason, created_at, reviewed_at
-     FROM worker_documents WHERE worker_id = $1 ORDER BY created_at DESC, id DESC`,
-    [workerId],
-  );
+  const { rows } = await sql(db, `SELECT ${DOC_FIELDS} FROM worker_documents WHERE worker_id = $1 ORDER BY created_at DESC, id DESC`, [
+    workerId,
+  ]);
   return rows;
 }
 
@@ -133,10 +139,10 @@ export const reviewStateOf = (w) =>
 function blockersOf(user, w, skillsCount) {
   const out = [];
   const state = reviewStateOf(w);
-  if (state === 'not_submitted') out.push('Bạn chưa gửi hồ sơ xác minh. Hãy nộp giấy tờ (CCCD, ảnh chân dung) để được duyệt và nhận việc');
-  if (state === 'pending') out.push('Hồ sơ của bạn đang chờ quản trị viên duyệt. Bạn sẽ nhận được thông báo khi có kết quả');
+  if (state === 'not_submitted') out.push('Bạn chưa gửi hồ sơ xác minh');
+  if (state === 'pending') out.push('Hồ sơ đang chờ quản trị viên duyệt');
   if (state === 'rejected') {
-    out.push(`Hồ sơ chưa được duyệt${w.verification_note ? `: ${w.verification_note}` : ''}. Hãy cập nhật giấy tờ rồi gửi lại`);
+    out.push(`Hồ sơ chưa được duyệt${w.verification_note ? `: ${w.verification_note}` : ''}`);
   }
   if (!user.phone) out.push('Chưa có số điện thoại liên hệ');
   if (!skillsCount) out.push('Chưa chọn nhóm dịch vụ nhận làm');
@@ -146,21 +152,19 @@ function blockersOf(user, w, skillsCount) {
 const profileOut = (w) => ({
   bio: w.bio,
   experience_years: w.experience_years,
-  service_radius_km: w.service_radius_km,
   availability: availabilityOf(w),
   verification_status: w.verification_status,
   verification_note: w.verification_note,
   review_state: reviewStateOf(w),
   submitted_at: w.submitted_at,
-  trust_score: w.trust_score,
   rating_avg: ratingOf(w),
   rating_count: w.rating_count,
   total_jobs: w.total_jobs,
-  acceptance_rate: w.acceptance_rate,
-  cancel_rate: w.cancel_rate,
+  acceptance_rate: Math.round(acceptanceRate(w.offers_taken, w.offers_missed) * 1000) / 1000,
+  // Tỷ lệ thợ tự huỷ sau khi nhận (30 ngày, số thật, không làm mượt) — app thợ hiển thị; chưa nhận đơn nào thì null
+  cancel_rate: w.offers_taken ? Math.round((w.offers_cancelled / w.offers_taken) * 1000) / 1000 : null,
   wallet_balance: w.wallet_balance,
   location: locationOf(w),
-  level: workerLevel(w.total_jobs, ratingOf(w)),
 });
 
 // ── Hồ sơ ───────────────────────────────────────────────────────────────────
@@ -180,9 +184,7 @@ export async function me(userId) {
     settings: {
       commission_rate: settings.commissionRate,
       min_withdrawal: settings.minWithdrawal,
-      // true: lệnh rút được duyệt ngay (demo); false: chờ admin duyệt ở trang Tài chính của web quản trị
-      withdrawal_auto_approve: settings.withdrawalAutoApprove,
-      location_max_age_minutes: settings.locationMaxAgeMinutes,
+      location_max_age_minutes: LOCATION_MAX_AGE_MINUTES,
     },
   };
 }
@@ -209,99 +211,103 @@ export async function updateProfile(userId, f) {
       `UPDATE workers SET
          bio = CASE WHEN $2::boolean THEN $3 ELSE bio END,
          experience_years = COALESCE($4, experience_years),
-         service_radius_km = COALESCE($5, service_radius_km),
          updated_at = NOW()
        WHERE user_id = $1`,
-      [userId, f.bio !== undefined, f.bio ?? null, f.experience_years ?? null, f.service_radius_km ?? null],
+      [userId, f.bio !== undefined, f.bio ?? null, f.experience_years ?? null],
     );
-    // Số năm kinh nghiệm là con số chung, áp dụng cho mọi nhóm dịch vụ đã chọn (tiêu chí kỹ năng khi ghép cặp)
-    if (f.experience_years !== undefined && f.experience_years !== null) {
-      await sql(db, 'UPDATE worker_skills SET years = $2 WHERE worker_id = $1', [userId, f.experience_years]);
-    }
   });
   return me(userId);
 }
 
-/**
- * Chọn nhóm dịch vụ (danh mục) nhận làm. Số năm kinh nghiệm ở mỗi nhóm = số năm kinh nghiệm chung của thợ
- * (workers.experience_years) -> cột worker_skills.years mà hàm điểm ghép cặp (tiêu chí kỹ năng) đang đọc.
- */
+/** Chọn nhóm dịch vụ nhận làm: hệ thống chỉ mời thợ những đơn thuộc các nhóm này */
 export async function setSkills(userId, categoryIds) {
   const ids = [...new Set(categoryIds)];
   const { rows } = await q('SELECT id FROM service_categories WHERE id = ANY($1::int[]) AND is_active', [ids]);
   if (rows.length !== ids.length) throw new AppError(400, 'Có nhóm dịch vụ không tồn tại hoặc đã ngừng');
   await transaction(async (db) => {
-    const w = await getWorker(db, userId);
+    await getWorker(db, userId);
     await sql(db, 'DELETE FROM worker_skills WHERE worker_id = $1', [userId]);
-    for (const id of ids) {
-      await sql(db, 'INSERT INTO worker_skills (worker_id, category_id, years) VALUES ($1, $2, $3)', [userId, id, w.experience_years]);
-    }
+    await sql(db, 'INSERT INTO worker_skills (worker_id, category_id) SELECT $1, unnest($2::int[])', [userId, ids]);
   });
   return skillsOf(pool, userId);
 }
 
+/** Dịch vụ cụ thể của từng nhóm (màn Nhóm dịch vụ của app thợ) */
+export async function catalogServices() {
+  const { rows } = await q(
+    `SELECT s.id, s.category_id, c.name AS category_name, s.name, s.description, s.base_price, s.unit
+     FROM services s JOIN service_categories c ON c.id = s.category_id
+     WHERE s.is_active AND c.is_active ORDER BY c.sort_order, c.name, s.base_price, s.name`,
+  );
+  return rows;
+}
+
 // ── Giấy tờ xác minh ────────────────────────────────────────────────────────
 
-export const listDocuments = (userId) => documentsOf(pool, userId);
-
+/**
+ * Tải ảnh 1 giấy tờ.
+ *  - Ảnh bắt buộc, hồ sơ chưa duyệt: mỗi loại 1 ảnh -> có rồi thì thay ảnh đó (chờ duyệt lại).
+ *  - Ảnh bắt buộc, hồ sơ đã duyệt: thêm 1 ảnh mới chờ duyệt bên cạnh ảnh đang dùng (đã có ảnh mới thì thay ảnh mới).
+ *  - Chứng chỉ: thêm 1 ảnh (tối đa 5, không tính ảnh bị từ chối).
+ */
 export async function addDocument(userId, docType, fileUrl) {
-  const result = await transaction(async (db, after) => {
+  return transaction(async (db, after) => {
     const w = await getWorker(db, userId, true);
-    let doc;
+    const approved = w.verification_status === 'approved';
+    let doc = null;
     if (docType === 'certificate') {
       const { rows } = await sql(
         db,
         "SELECT COUNT(*)::int AS n FROM worker_documents WHERE worker_id = $1 AND doc_type = 'certificate' AND status <> 'rejected'",
         [userId],
       );
-      if (rows[0].n >= MAX_CERTIFICATES) throw new AppError(400, `Tối đa ${MAX_CERTIFICATES} chứng chỉ`);
+      if (rows[0].n >= MAX_CERTIFICATES) throw new AppError(400, `Tối đa ${MAX_CERTIFICATES} ảnh chứng chỉ`);
     } else {
-      // Giấy tờ bắt buộc đã duyệt vẫn cập nhật được (VD làm CCCD mới) nhưng KHÔNG thay ngay: ảnh mới chờ duyệt,
-      // ảnh cũ vẫn có hiệu lực tới khi admin duyệt ảnh mới -> chống mạo danh mà thợ vẫn nhận việc bình thường.
-      // Đang có bản chờ duyệt thì thay ảnh, không tạo bản trùng.
+      // Ảnh sẽ bị thay: chưa duyệt -> ảnh hiện có của loại đó; đã duyệt -> ảnh mới chưa được duyệt (nếu có)
       const { rows } = await sql(
         db,
-        `UPDATE worker_documents SET file_url = $3, created_at = NOW()
-         WHERE id = (SELECT id FROM worker_documents WHERE worker_id = $1 AND doc_type = $2 AND status = 'pending'
+        `UPDATE worker_documents SET file_url = $3, status = 'pending', reject_reason = NULL, reviewed_by = NULL,
+                reviewed_at = NULL, created_at = NOW()
+         WHERE id = (SELECT id FROM worker_documents WHERE worker_id = $1 AND doc_type = $2 ${approved ? "AND status <> 'approved'" : ''}
                      ORDER BY created_at DESC LIMIT 1)
-         RETURNING id, doc_type, file_url, status, reject_reason, created_at, reviewed_at`,
+         RETURNING ${DOC_FIELDS}`,
         [userId, docType, fileUrl],
       );
-      doc = rows[0];
+      doc = rows[0] ?? null;
     }
     if (!doc) {
       const { rows } = await sql(
         db,
-        `INSERT INTO worker_documents (worker_id, doc_type, file_url) VALUES ($1, $2, $3)
-         RETURNING id, doc_type, file_url, status, reject_reason, created_at, reviewed_at`,
+        `INSERT INTO worker_documents (worker_id, doc_type, file_url) VALUES ($1, $2, $3) RETURNING ${DOC_FIELDS}`,
         [userId, docType, fileUrl],
       );
       doc = rows[0];
     }
-    const { rows: approved } = await sql(
-      db,
-      "SELECT 1 FROM worker_documents WHERE worker_id = $1 AND doc_type = $2 AND status = 'approved' LIMIT 1",
-      [userId, docType],
-    );
-    const replacing = docType !== 'certificate' && approved.length > 0;
-    if (w.verification_status === 'approved') after(() => notifyAdmins('Thợ cập nhật giấy tờ', `Thợ #${userId} gửi ${DOC_LABEL[docType]} mới, cần duyệt lại`, userId));
-    return {
-      document: doc,
-      message: replacing ? `Đã gửi ${DOC_LABEL[docType]} mới, ảnh cũ vẫn dùng đến khi được duyệt` : `Đã tải lên ${DOC_LABEL[docType]}`,
-    };
+    if (approved) {
+      // Thợ đang hoạt động gửi ảnh mới: báo admin duyệt (thợ vẫn nhận đơn bình thường)
+      const { rows: u } = await sql(db, 'SELECT full_name FROM users WHERE id = $1', [userId]);
+      after(() => notifyAdmins('Thợ cập nhật giấy tờ', `${u[0].full_name} vừa gửi ảnh mới: ${DOC_LABEL[docType]}`, userId));
+    }
+    return { document: doc, message: `Đã tải lên ${DOC_LABEL[docType]}` };
   });
-  return result;
 }
 
 export async function deleteDocument(userId, docId) {
-  const { rows } = await q('SELECT id, doc_type, status FROM worker_documents WHERE id = $1 AND worker_id = $2', [docId, userId]);
-  const doc = rows[0];
-  if (!doc) throw new AppError(404, 'Không tìm thấy giấy tờ');
-  // Chứng chỉ (không bắt buộc) gỡ được kể cả đã duyệt; CCCD/chân dung đã duyệt là căn cứ xác minh nên không gỡ
-  if (doc.status === 'approved' && doc.doc_type !== 'certificate') {
-    throw new AppError(400, `${DOC_LABEL[doc.doc_type] ?? 'Giấy tờ'} đã duyệt không gỡ được. Muốn đổi, hãy gửi ảnh mới để duyệt lại`);
-  }
-  await q('DELETE FROM worker_documents WHERE id = $1', [docId]);
+  await transaction(async (db) => {
+    const w = await getWorker(db, userId, true);
+    const { rows } = await sql(db, 'SELECT doc_type, status FROM worker_documents WHERE id = $1 AND worker_id = $2', [docId, userId]);
+    const doc = rows[0];
+    if (!doc) throw new AppError(404, 'Không tìm thấy giấy tờ');
+    const required = REQUIRED_DOCS.includes(doc.doc_type);
+    if (w.verification_status === 'approved' && required && doc.status === 'approved') {
+      throw new AppError(400, `${DOC_LABEL[doc.doc_type]} đang dùng cho hồ sơ đã duyệt nên chỉ thay được, không xoá được`);
+    }
+    await sql(db, 'DELETE FROM worker_documents WHERE id = $1', [docId]);
+    // Hồ sơ đang chờ duyệt mà bỏ 1 ảnh bắt buộc: hồ sơ không còn đủ -> phải gửi lại
+    if (required && reviewStateOf(w) === 'pending') {
+      await sql(db, 'UPDATE workers SET submitted_at = NULL, updated_at = NOW() WHERE user_id = $1', [userId]);
+    }
+  });
 }
 
 async function notifyAdmins(title, body, workerId) {
@@ -333,10 +339,9 @@ export async function submitVerification(userId) {
 export async function setBank(userId, { bank_name, account_number, account_holder }) {
   await getWorker(pool, userId);
   await q(
-    `INSERT INTO worker_bank_accounts (worker_id, bank_name, account_number, account_holder)
-     VALUES ($1, $2, $3, $4)
-     ON CONFLICT (worker_id) DO UPDATE SET bank_name = EXCLUDED.bank_name, account_number = EXCLUDED.account_number,
-       account_holder = EXCLUDED.account_holder, updated_at = NOW()`,
+    `UPDATE workers SET bank_name = $2, bank_account_number = $3, bank_account_holder = $4,
+            bank_updated_at = NOW(), updated_at = NOW()
+     WHERE user_id = $1`,
     [userId, bank_name, account_number, account_holder],
   );
   return getBank(pool, userId);
@@ -344,6 +349,7 @@ export async function setBank(userId, { bank_name, account_number, account_holde
 
 // ── Bật/tắt nhận đơn, vị trí ────────────────────────────────────────────────
 
+/** Lưu vị trí mới nhất; trả về đơn thợ đang làm (nếu có) để đẩy vị trí cho khách của đơn đó theo dõi */
 async function applyLocation(db, userId, lat, lng) {
   await sql(
     db,
@@ -352,27 +358,11 @@ async function applyLocation(db, userId, lat, lng) {
      WHERE user_id = $1`,
     [userId, lat, lng],
   );
-  // Đang làm đơn: lưu vết đường đi (thưa: tối đa 1 điểm / 20 giây) + đẩy vị trí cho khách theo dõi
-  const { rows } = await sql(
-    db,
-    `SELECT id, customer_id, status FROM orders
-     WHERE worker_id = $1 AND status = ANY($2::order_status[])
-     ORDER BY (status = ANY($3::order_status[])) DESC, accepted_at DESC LIMIT 1`,
-    [userId, OPEN_JOB_STATUSES, INFLIGHT_STATUSES],
-  );
-  const job = rows[0];
-  if (!job) return null;
-  if (INFLIGHT_STATUSES.includes(job.status)) {
-    await sql(
-      db,
-      `INSERT INTO worker_location_logs (worker_id, order_id, location)
-       SELECT $1, $2, ST_SetSRID(ST_MakePoint($4, $3), 4326)::geography
-       WHERE NOT EXISTS (SELECT 1 FROM worker_location_logs
-                         WHERE worker_id = $1 AND recorded_at > NOW() - make_interval(secs => $5))`,
-      [userId, job.id, lat, lng, LOCATION_LOG_EVERY_SECONDS],
-    );
-  }
-  return job;
+  const { rows } = await sql(db, 'SELECT id, customer_id FROM orders WHERE worker_id = $1 AND status = ANY($2::order_status[]) LIMIT 1', [
+    userId,
+    OPEN_JOB_STATUSES,
+  ]);
+  return rows[0] ?? null;
 }
 
 export async function updateLocation(userId, lat, lng) {
@@ -398,10 +388,9 @@ export async function setAvailability(userId, online, coords) {
       if (problems.length) throw new AppError(400, problems[0]);
       if (!isLocationFresh(w)) throw new AppError(400, 'Cần bật định vị để nhận đơn quanh bạn');
       await sql(db, 'UPDATE workers SET is_online = TRUE, updated_at = NOW() WHERE user_id = $1', [userId]);
-      await refreshAvailability(db, userId);
     } else {
       await sql(db, 'UPDATE workers SET is_online = FALSE, updated_at = NOW() WHERE user_id = $1', [userId]);
-      await withdrawWorkerOffers(db, after, userId);
+      await closeWorkerOffers(db, after, userId);
     }
     if (job && coords) {
       after(() =>
@@ -425,7 +414,7 @@ export async function setAvailability(userId, online, coords) {
 export async function onVerificationRevoked(userId) {
   return transaction(async (db, after) => {
     await sql(db, 'UPDATE workers SET is_online = FALSE, updated_at = NOW() WHERE user_id = $1', [userId]);
-    await withdrawWorkerOffers(db, after, userId);
+    await closeWorkerOffers(db, after, userId);
   });
 }
 
@@ -435,28 +424,19 @@ export async function home(userId, { currentOffer, jobItems }) {
   const { rows: u } = await q(`SELECT ${USER_FIELDS} FROM users WHERE id = $1`, [userId]);
   const w = await getWorker(pool, userId);
   const today = vnDayStart();
-  const [skills, todayStats, weekStats, cfg, unread, open, offer] = await Promise.all([
+  const [skills, todayStats, weekStats, unread, open, offer] = await Promise.all([
     skillsOf(pool, userId),
     incomeBetween(userId, today, today + DAY),
     incomeBetween(userId, today - 6 * DAY, today + DAY),
-    getConfig(pool),
     q('SELECT COUNT(*)::int AS n FROM notifications WHERE user_id = $1 AND NOT is_read', [userId]),
-    q(
-      `SELECT id, status, scheduled_at FROM orders
-       WHERE worker_id = $1 AND status = ANY($2::order_status[])
-       ORDER BY scheduled_at ASC NULLS FIRST, accepted_at`,
-      [userId, OPEN_JOB_STATUSES],
-    ),
+    // Mỗi thợ giữ tối đa 1 đơn chưa xong
+    q('SELECT id FROM orders WHERE worker_id = $1 AND status = ANY($2::order_status[]) ORDER BY accepted_at DESC LIMIT 1', [
+      userId,
+      OPEN_JOB_STATUSES,
+    ]),
     currentOffer(userId),
   ]);
-  const soon = Date.now() + settings.busyBeforeScheduleMinutes * 60_000;
-  const jobs = open.rows;
-  const active =
-    jobs.find((o) => INFLIGHT_STATUSES.includes(o.status)) ??
-    jobs.find((o) => !o.scheduled_at || new Date(o.scheduled_at).getTime() <= soon) ??
-    null;
-  const upcoming = jobs.filter((o) => o !== active).slice(0, 5);
-  const items = await jobItems(userId, [active, ...upcoming].filter(Boolean).map((o) => o.id));
+  const [active] = open.rows.length ? await jobItems(userId, [open.rows[0].id]) : [];
   const problems = blockersOf(u[0], w, skills.length);
   const rating = ratingOf(w);
   return {
@@ -471,15 +451,10 @@ export async function home(userId, { currentOffer, jobItems }) {
     week: weekStats,
     rating_avg: rating,
     rating_count: w.rating_count,
-    trust_score: w.trust_score,
     wallet_balance: w.wallet_balance,
     current_offer: offer,
-    active_job: active ? items[0] : null,
-    upcoming: active ? items.slice(1) : items,
+    active_job: active ?? null,
     unread_notifications: unread.rows[0].n,
-    matching_mode: cfg.mode,
     location: locationOf(w),
-    service_radius_km: w.service_radius_km,
-    level: workerLevel(w.total_jobs, rating),
   };
 }

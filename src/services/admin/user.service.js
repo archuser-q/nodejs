@@ -49,7 +49,7 @@ export const updateUserStatus = async (id, status) => {
 export const getUserDetail = async (id) => {
   const [user, stats, addresses, orders] = await Promise.all([
     query(
-      `SELECT id, full_name, email, phone, avatar_url, role, status, phone_verified, created_at, last_login_at
+      `SELECT id, full_name, email, phone, avatar_url, role, status, created_at, last_login_at
        FROM users WHERE id = $1 AND role <> 'admin'`,
       [id],
     ),

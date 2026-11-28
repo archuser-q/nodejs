@@ -1,27 +1,25 @@
 /**
- * Khách hàng giả lập — đóng vai khách để DEMO / KIỂM THỬ app thợ khi không mở app khách.  [Thành viên B]
- * Gọi đúng API của app khách (/api/customer/...) nên đơn đi qua luồng thật: tạo đơn -> bộ điều phối -> app thợ.
+ * Khách hàng giả lập — đóng vai khách để DEMO / KIỂM THỬ app thợ khi không mở app khách.  [B]
+ * Gọi đúng API của app khách (/api/customer/...) nên đơn đi qua luồng thật: tạo đơn -> vòng ghép cặp -> app thợ.
  *
  *   npm run demo:customer -- order                       # đơn đặt ngay, cách thợ demo ~700 m
  *   npm run demo:customer -- order --near tho2@thonhanh.vn --dist 1500
- *   npm run demo:customer -- order --after 90            # hẹn lịch sau 90 phút
  *   npm run demo:customer -- quote <đơn>                 # duyệt báo giá phát sinh đang chờ (--reject để từ chối)
  *   npm run demo:customer -- pay <đơn>                   # khách trả qua MoMo (sandbox) -> ví thợ cộng phần thực nhận
  *   npm run demo:customer -- pay <đơn> --method vnpay    # hoặc VNPay. Nền tảng không nhận tiền mặt
  *   npm run demo:customer -- review <đơn> --stars 5 --comment "Thợ làm nhanh"
  *   npm run demo:customer -- cancel <đơn>
  *   npm run demo:customer -- show <đơn>
- *   npm run demo:customer -- rush --count 12             # nhiều đơn cùng lúc (demo Hungarian / thợ ảo)
+ *   npm run demo:customer -- rush --count 12             # nhiều đơn cùng lúc (demo thợ ảo)
  *
- * <đơn> nhận id (12) hoặc mã đơn (TN261019000012). Docker: docker compose exec api npm run demo:customer -- order
+ * <đơn> nhận id (12) hoặc mã đơn (TN00012).
  */
 import { pool, q } from '../src/config/db.js';
-import { call, login, money, offset, parseArgs } from './lib/http.js';
-import { DESCRIPTIONS as BY_SERVICE } from './seed-demo.js';
+import { call, km, login, money, offset, parseArgs } from './lib/http.js';
+import { DESCRIPTIONS as BY_SERVICE, STREETS as KNOWN_STREETS } from './seed-demo.js';
 
 const HOAN_KIEM = [21.0285, 105.8542];
 const DEMO_CUSTOMER = 'khach@thonhanh.vn';
-const STREETS = ['Hàng Bài', 'Tràng Tiền', 'Lý Thường Kiệt', 'Bà Triệu', 'Hàng Gai', 'Đinh Tiên Hoàng', 'Phan Chu Trinh'];
 const DESCRIPTIONS = [
   'Nhà bị nhảy aptomat liên tục khi bật bình nóng lạnh',
   'Ổ cắm phòng khách có mùi khét, không dùng được',
@@ -30,7 +28,6 @@ const DESCRIPTIONS = [
   'Quạt trần kêu to và quay yếu',
   'Công tắc cầu thang chập chờn',
 ];
-const MODE_LABEL = { instant: 'tức thời (Greedy top-k)', batch: 'theo lô (Hungarian)', auto: 'tự động — hệ thống tự chọn' };
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 /** Mô tả sự cố hợp với dịch vụ (lấy từ dữ liệu demo), không có thì mô tả chung */
 const describe = (serviceName) => pick(BY_SERVICE[serviceName] ?? DESCRIPTIONS);
@@ -56,10 +53,35 @@ async function findOrder(ref) {
 
 const customerToken = (o) => login('customer', o.customer_email || o.customer_phone);
 
+/**
+ * Địa chỉ chữ đúng với toạ độ, giống app khách (app khách lấy GPS rồi dịch ngược toạ độ ra địa chỉ).
+ * Dùng Nominatim của OpenStreetMap (miễn phí, cần Internet; quy định: tối đa 1 lần / giây, có User-Agent riêng).
+ * Không có mạng thì lấy phố gần nhất trong danh sách phố mẫu.
+ */
+let lastGeocode = 0;
+async function addressAt(lat, lng) {
+  try {
+    await sleep(Math.max(0, lastGeocode + 1100 - Date.now()));
+    lastGeocode = Date.now();
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=vi&lat=${lat}&lon=${lng}`;
+    const res = await fetch(url, { headers: { 'User-Agent': 'ThoNhanh-demo/1.0 (do an tot nghiep)' }, signal: AbortSignal.timeout(6000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const a = (await res.json()).address ?? {};
+    const street = [a.house_number, a.road].filter(Boolean).join(' ');
+    const parts = [street || a.amenity || a.building, a.quarter ?? a.neighbourhood, a.suburb ?? a.city_district, a.city ?? a.state]
+      .filter((x, i, arr) => x && arr.indexOf(x) === i);
+    if (parts.length >= 2) return parts.join(', ');
+  } catch (err) {
+    console.log(`  ! Không lấy được địa chỉ thật (${err.message}) -> dùng phố gần nhất`);
+  }
+  const [street, district] = [...KNOWN_STREETS].sort((x, y) => km(lat, lng, x[2], x[3]) - km(lat, lng, y[2], y[3]))[0];
+  return `Gần phố ${street}, ${district}, Hà Nội`;
+}
+
 /** Địa chỉ riêng cho script ("Demo"): dời tới toạ độ cần đặt đơn rồi tạo đơn bằng địa chỉ đó */
 async function demoAddress(token, lat, lng) {
   const list = await call('GET', '/api/customer/addresses', { token });
-  const text = `Số ${1 + Math.floor(Math.random() * 120)} ${pick(STREETS)}, Hoàn Kiếm, Hà Nội`;
+  const text = await addressAt(lat, lng);
   const found = list.find((a) => a.label === 'Demo');
   if (found) return (await call('PATCH', `/api/customer/addresses/${found.id}`, { token, body: { address_text: text, lat, lng } })).id;
   return (await call('POST', '/api/customer/addresses', { token, body: { label: 'Demo', address_text: text, lat, lng } })).id;
@@ -91,27 +113,20 @@ async function cmdOrder(a) {
   const serviceName = (await q('SELECT name FROM services WHERE id = $1', [serviceId])).rows[0]?.name;
   const [lat, lng] = offset(center[0], center[1], Number(a.dist));
   const addressId = await demoAddress(token, lat, lng);
-  const scheduledAt = Number(a.after) ? new Date(Date.now() + Number(a.after) * 60_000) : null;
   const order = await call('POST', '/api/customer/orders', {
     token,
-    body: { service_id: serviceId, address_id: addressId, description: a.desc || describe(serviceName), ...(scheduledAt ? { scheduled_at: scheduledAt.toISOString() } : {}) },
+    body: { service_id: serviceId, address_id: addressId, description: a.desc || describe(serviceName) },
   });
-  const { rows: d } = await q('SELECT mode FROM order_dispatches WHERE order_id = $1', [order.id]);
-  const mode = d[0]?.mode ?? order.matching_mode;
-  console.log(
-    `Đơn ${order.code} (#${order.id}) · ${order.service_name} · ${scheduledAt ? `hẹn ${scheduledAt.toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}` : 'đặt ngay'}` +
-      ` · cách tâm ~${Math.round(a.dist)} m · chế độ ghép: ${MODE_LABEL[mode] ?? mode}`,
-  );
-  // auto / batch: bộ điều phối (chạy trong API) gửi lời mời ở nhịp kế tiếp -> chờ tối đa vài giây để báo kết quả
-  for (let i = 0; i < (mode === 'instant' ? 1 : 12); i++) {
+  console.log(`Đơn ${order.code} (#${order.id}) · ${order.service_name} · cách tâm ~${Math.round(a.dist)} m`);
+  // Bộ điều phối (chạy trong API) ghép ở nhịp kế tiếp (<= 2 giây) -> chờ tối đa vài giây để báo kết quả
+  for (let i = 0; i < 12; i++) {
     const { rows } = await q(
-      `SELECT f.mode, u.full_name FROM order_offers f JOIN users u ON u.id = f.worker_id
+      `SELECT f.score, u.full_name FROM order_offers f JOIN users u ON u.id = f.worker_id
        WHERE f.order_id = $1 AND f.status = 'offered' ORDER BY f.rank_position`,
       [order.id],
     );
     if (rows.length) {
-      const how = rows[0].mode === 'instant' ? 'gửi ngay cho top-k (Greedy)' : 'ghép tối ưu Hungarian';
-      console.log(`  Đã gửi lời mời cho: ${rows.map((r) => r.full_name).join(', ')} — ${how}`);
+      console.log(`  Đã gửi lời mời cho: ${rows[0].full_name} (điểm phù hợp ${Number(rows[0].score).toFixed(3)})`);
       return;
     }
     await sleep(1000);
@@ -158,14 +173,14 @@ async function cmdCancel(a) {
 async function cmdShow(a) {
   const o = await findOrder(a._[1]);
   const { rows: w } = await q('SELECT full_name FROM users WHERE id = $1', [o.worker_id]);
-  console.log(`Đơn ${o.code} (#${o.id}) · ${o.service_name} · trạng thái: ${o.status} · chế độ ghép: ${o.matching_mode}`);
+  console.log(`Đơn ${o.code} (#${o.id}) · ${o.service_name} · trạng thái: ${o.status}`);
   console.log(`  Địa chỉ: ${o.address_text}`);
   console.log(`  Thợ: ${w[0]?.full_name ?? '—'} · giá dự kiến ${money(o.estimated_price)} · phát sinh ${money(o.extra_amount)} · chốt ${o.final_price ? money(o.final_price) : '—'}`);
   const { rows: offers } = await q(
-    'SELECT f.id, f.status, f.round, f.mode, f.score, f.reason, u.full_name FROM order_offers f JOIN users u ON u.id = f.worker_id WHERE f.order_id = $1 ORDER BY f.id',
+    'SELECT f.id, f.status, f.rank_position, f.score, f.cancel_reason, u.full_name FROM order_offers f JOIN users u ON u.id = f.worker_id WHERE f.order_id = $1 ORDER BY f.id',
     [o.id],
   );
-  for (const f of offers) console.log(`  offer #${f.id} -> ${f.full_name}: ${f.status}${f.reason ? ` (${f.reason})` : ''} · đợt ${f.round} · ${f.mode} · điểm ${Number(f.score).toFixed(3)}`);
+  for (const f of offers) console.log(`  lời mời #${f.id} -> ${f.full_name}: ${f.status}${f.cancel_reason ? ` (${f.cancel_reason})` : ''} · hạng ${f.rank_position} · điểm ${Number(f.score).toFixed(3)}`);
   const { rows: quotes } = await q('SELECT id, description, amount, status FROM order_extra_quotes WHERE order_id = $1 ORDER BY id', [o.id]);
   for (const x of quotes) console.log(`  báo giá #${x.id}: ${x.description.replaceAll('\n', ' | ')} ${money(x.amount)} — ${x.status}`);
   const { rows: pays } = await q('SELECT id, method, amount, status FROM payments WHERE order_id = $1 ORDER BY id', [o.id]);
@@ -210,7 +225,7 @@ async function cmdRush(a) {
 const COMMANDS = { order: cmdOrder, quote: cmdQuote, pay: cmdPay, review: cmdReview, cancel: cmdCancel, show: cmdShow, rush: cmdRush };
 
 const args = parseArgs(process.argv.slice(2), {
-  near: 'tho@thonhanh.vn', dist: 700, after: 0, customer: DEMO_CUSTOMER, method: 'momo', stars: 5,
+  near: 'tho@thonhanh.vn', dist: 700, customer: DEMO_CUSTOMER, method: 'momo', stars: 5,
   comment: 'Thợ đến đúng giờ, làm cẩn thận, giá hợp lý.', reason: 'Đổi kế hoạch', count: 10,
   lat: HOAN_KIEM[0], lng: HOAN_KIEM[1], radius: 3,
 });
@@ -218,7 +233,6 @@ if (args.near === true || args.near === '') args.near = null;
 const cmd = COMMANDS[args._[0]];
 try {
   if (!cmd) die(`Lệnh: ${Object.keys(COMMANDS).join(' | ')}  (xem hướng dẫn đầu file scripts/demo-customer.js)`);
-  if (Number(args.after) && Number(args.after) < 30) die('--after phải >= 30 phút');
   await cmd(args);
 } catch (err) {
   if (err.message !== '__exit__') {

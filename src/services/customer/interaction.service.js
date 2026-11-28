@@ -6,8 +6,6 @@ import { emitToUser } from '../../realtime/socket.js';
 import { CHAT_STATUSES, getOwnedOrder, withTransaction } from './common.js';
 import { emitOrderUpdated, notify } from '../shared/notify.service.js';
 import { recordPaidOrder } from '../worker/finance.service.js'; // [B] ví thợ + hoa hồng khi đơn được thanh toán
-import { workerLevel } from '../worker/level.js'; // hạng thợ (Đồng/Bạc/Vàng/Kim cương) — chỉ để hiển thị
-import { recalcTrustScore } from '../trust/trust.service.js';
 
 const money = (n) => `${Number(n).toLocaleString('vi-VN')}đ`;
 const PAYMENT_LABEL = { momo: 'MoMo', vnpay: 'VNPay' }; // [B]
@@ -172,7 +170,6 @@ export const sandboxConfirm = async (customerId, paymentId) => {
     [paymentId, customerId],
   );
   if (!rows[0]) throw new AppError(404, 'Không tìm thấy giao dịch');
-  if (rows[0].method === 'cash') throw new AppError(400, 'Thợ Nhanh không nhận tiền mặt, vui lòng thanh toán qua MoMo hoặc VNPay');
   return settlePayment(paymentId);
 };
 
@@ -207,7 +204,7 @@ export const createReview = async (customerId, orderId, rating, comment) => {
        VALUES ($1, $2, $3, $4, $5) RETURNING id, rating, comment, created_at`,
       [orderId, customerId, o.worker_id, rating, comment],
     );
-    // Điểm trung bình đơn giản (hiển thị) + điểm tin cậy làm mượt Bayes (dùng khi ghép thợ)
+    // Số sao trung bình + số lượt đánh giá (hiển thị; bộ ghép cặp dùng 2 cột này trong tiêu chí "Tin cậy")
     await sql(
       db,
       `UPDATE workers SET
@@ -216,7 +213,6 @@ export const createReview = async (customerId, orderId, rating, comment) => {
        WHERE user_id = $1`,
       [o.worker_id],
     );
-    await recalcTrustScore(db, o.worker_id, 'review');
     return { order: o, review: rows[0] };
   });
 
@@ -284,15 +280,7 @@ export const claimWarranty = async (customerId, orderId, content) => {
     );
     return { order: o, complaint: rows[0] };
   });
-
-  if (result.order.worker_id) {
-    await notify(result.order.worker_id, {
-      title: 'Khách yêu cầu bảo hành',
-      body: `Đơn ${result.order.code}: ${content.slice(0, 80)}`,
-      type: 'warranty',
-      data: { order_id: result.order.id, complaint_id: result.complaint.id },
-    });
-  }
+  // [B] Bảo hành do admin xử lý ở trang Khiếu nại, app thợ không có phần bảo hành nên không báo cho thợ
   return result.complaint;
 };
 
@@ -301,7 +289,7 @@ export const listMyComplaints = async (customerId) => {
     `SELECT c.id, c.order_id, o.code AS order_code, c.type, c.title, c.content, c.status, c.resolution,
             c.created_at, c.resolved_at
      FROM complaints c JOIN orders o ON o.id = c.order_id
-     WHERE c.customer_id = $1 AND c.reporter_id IS NULL -- [B] không hiện báo cáo sự cố do thợ gửi
+     WHERE c.customer_id = $1
      ORDER BY c.created_at DESC LIMIT 100`,
     [customerId],
   );
@@ -313,9 +301,7 @@ export const listMyComplaints = async (customerId) => {
 export const getWorkerPublic = async (workerId) => {
   const { rows } = await q(
     `SELECT u.id, u.full_name, u.avatar_url, w.bio, w.experience_years, w.rating_avg, w.rating_count,
-            w.trust_score, w.total_jobs, w.verification_status = 'approved' AS verified,
-            EXISTS (SELECT 1 FROM worker_documents d
-                    WHERE d.worker_id = w.user_id AND d.doc_type = 'certificate' AND d.status = 'approved') AS has_certificate,
+            w.total_jobs, w.verification_status = 'approved' AS verified,
             COALESCE(ARRAY(
               SELECT c.name FROM worker_skills ws JOIN service_categories c ON c.id = ws.category_id
               WHERE ws.worker_id = w.user_id ORDER BY c.sort_order, c.name
@@ -329,10 +315,9 @@ export const getWorkerPublic = async (workerId) => {
   const { rows: reviews } = await q(
     `SELECT r.rating, r.comment, u.full_name AS customer_name, r.created_at
      FROM reviews r JOIN users u ON u.id = r.customer_id
-     WHERE r.worker_id = $1 AND NOT r.is_flagged
+     WHERE r.worker_id = $1
      ORDER BY r.created_at DESC LIMIT 5`,
     [workerId],
   );
-  const w = rows[0];
-  return { ...w, level: workerLevel(w.total_jobs, w.rating_count ? w.rating_avg : null), recent_reviews: reviews };
+  return { ...rows[0], recent_reviews: reviews };
 };

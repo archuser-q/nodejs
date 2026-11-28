@@ -1,5 +1,7 @@
 import { pool, query } from '../../config/db.js';
 import { AppError } from '../../utils/AppError.js';
+import { BUSY_SQL } from '../worker/state.js'; // [B] "đang bận" tính từ đơn chưa xong
+import { acceptanceRate } from '../../algorithms/scoring.js'; // [B]
 
 // Hồ sơ cần admin xử lý: đã bấm "Gửi hồ sơ" và đang chờ duyệt, hoặc thợ đã duyệt nhưng gửi giấy tờ mới
 const NEEDS_REVIEW = `((w.verification_status = 'pending' AND w.submitted_at IS NOT NULL)
@@ -34,10 +36,10 @@ export const listWorkers = async ({ search, verification, status, review, page, 
 
   const { rows } = await query(
     `SELECT u.id, u.full_name, u.phone, u.email, u.avatar_url, u.status, u.created_at,
-            w.verification_status, w.submitted_at, w.is_online, w.is_busy, w.experience_years, w.total_jobs,
+            w.verification_status, w.submitted_at, w.is_online, ${BUSY_SQL} AS is_busy, w.experience_years, w.total_jobs,
             (SELECT COUNT(*) FROM worker_documents d WHERE d.worker_id = w.user_id AND d.status = 'pending')::int AS pending_docs,
             ${NEEDS_REVIEW} AS needs_review,
-            w.rating_avg::float8 AS rating_avg, w.rating_count, w.trust_score::float8 AS trust_score,
+            w.rating_avg::float8 AS rating_avg, w.rating_count,
             COALESCE((SELECT array_agg(c.name ORDER BY c.name)
                       FROM worker_skills ws JOIN service_categories c ON c.id = ws.category_id
                       WHERE ws.worker_id = u.id), '{}') AS skills,
@@ -60,33 +62,37 @@ export const getWorkerDetail = async (id) => {
     query(
       `SELECT u.id, u.full_name, u.phone, u.email, u.avatar_url, u.status, u.created_at, u.last_login_at,
               w.bio, w.experience_years, w.verification_status, w.verification_note, w.verified_at, w.submitted_at,
-              vb.full_name AS verified_by_name, w.is_busy, w.location_updated_at,
-              w.is_online, w.service_radius_km::float8 AS service_radius_km,
-              w.rating_avg::float8 AS rating_avg, w.rating_count, w.trust_score::float8 AS trust_score,
-              w.is_flagged, w.total_jobs, w.acceptance_rate::float8 AS acceptance_rate,
-              w.cancel_rate::float8 AS cancel_rate, w.wallet_balance::float8 AS wallet_balance
+              vb.full_name AS verified_by_name, ${BUSY_SQL} AS is_busy, w.location_updated_at,
+              w.is_online, w.rating_avg::float8 AS rating_avg, w.rating_count,
+              w.total_jobs, w.wallet_balance::float8 AS wallet_balance,
+              -- [B] tỷ lệ nhận đơn 30 ngày (cùng công thức tiêu chí "Nhận đơn" của ghép cặp)
+              (SELECT COUNT(*) FROM order_offers f WHERE f.worker_id = w.user_id AND f.offered_at >= NOW() - interval '30 days'
+                 AND f.status IN ('accepted', 'cancelled'))::int AS offers_taken,
+              (SELECT COUNT(*) FROM order_offers f WHERE f.worker_id = w.user_id AND f.offered_at >= NOW() - interval '30 days'
+                 AND f.status IN ('rejected', 'expired'))::int AS offers_missed
        FROM users u JOIN workers w ON w.user_id = u.id
        LEFT JOIN users vb ON vb.id = w.verified_by
        WHERE u.id = $1 AND u.role = 'worker'`,
       [id],
     ),
     query(
-      `SELECT c.id, c.name, ws.years
+      `SELECT c.id, c.name
        FROM worker_skills ws JOIN service_categories c ON c.id = ws.category_id
        WHERE ws.worker_id = $1 ORDER BY c.name`,
       [id],
     ),
-    // is_current: bản mới nhất của từng loại giấy (CCCD, chân dung). Chứng chỉ thì bản nào cũng tính.
+    // [B] Ảnh bắt buộc: bản mới nhất của mỗi loại là bản hiện tại; thợ đã duyệt gửi ảnh mới thì ảnh cũ thành "Bản cũ"
+    // (vẫn hiệu lực tới khi admin duyệt ảnh mới). Chứng chỉ: ảnh nào cũng là bản hiện tại.
     query(
       `SELECT d.id, d.doc_type, d.file_url, d.status, d.reject_reason, d.created_at, d.reviewed_at,
               r.full_name AS reviewed_by_name,
-              (d.doc_type = 'certificate' OR d.id = (
-                 SELECT x.id FROM worker_documents x WHERE x.worker_id = d.worker_id AND x.doc_type = d.doc_type
-                 ORDER BY x.created_at DESC, x.id DESC LIMIT 1)) AS is_current
+              (d.doc_type = 'certificate' OR NOT EXISTS (
+                 SELECT 1 FROM worker_documents n WHERE n.worker_id = d.worker_id AND n.doc_type = d.doc_type
+                   AND (n.created_at, n.id) > (d.created_at, d.id))) AS is_current
        FROM worker_documents d
        LEFT JOIN users r ON r.id = d.reviewed_by
        WHERE d.worker_id = $1
-       ORDER BY array_position(ARRAY['id_card_front','id_card_back','portrait','certificate','other']::text[], d.doc_type::text),
+       ORDER BY array_position(ARRAY['id_card_front','id_card_back','portrait','certificate']::text[], d.doc_type::text),
                 d.created_at DESC, d.id DESC`,
       [id],
     ),
@@ -94,13 +100,11 @@ export const getWorkerDetail = async (id) => {
       `SELECT COUNT(*) FILTER (WHERE status = 'completed')::int AS completed_orders,
               COUNT(*) FILTER (WHERE status = 'cancelled')::int AS cancelled_orders,
               COALESCE(SUM(final_price) FILTER (WHERE status = 'completed'), 0)::float8 AS total_revenue,
-              -- Sự cố: báo cáo do thợ gửi + khiếu nại của khách về đơn của thợ (tab "Sự cố" trong hồ sơ)
-              (SELECT COUNT(*) FROM complaints c WHERE c.reporter_id = $1)::int AS reports,
+              -- Khiếu nại của khách về đơn của thợ
               (SELECT COUNT(*) FROM complaints c JOIN orders o ON o.id = c.order_id
-                 WHERE o.worker_id = $1 AND c.reporter_id IS NULL)::int AS customer_complaints,
-              (SELECT COUNT(*) FROM complaints c LEFT JOIN orders o ON o.id = c.order_id
-                 WHERE (c.reporter_id = $1 OR (o.worker_id = $1 AND c.reporter_id IS NULL))
-                   AND c.status IN ('open', 'processing'))::int AS open_issues
+                 WHERE o.worker_id = $1)::int AS customer_complaints,
+              (SELECT COUNT(*) FROM complaints c JOIN orders o ON o.id = c.order_id
+                 WHERE o.worker_id = $1 AND c.status IN ('open', 'processing'))::int AS open_issues
        FROM orders WHERE worker_id = $1`,
       [id],
     ),
@@ -111,15 +115,19 @@ export const getWorkerDetail = async (id) => {
       [id],
     ),
     query(
-      `SELECT bank_name, account_number, account_holder, updated_at FROM worker_bank_accounts WHERE worker_id = $1`,
+      // [B] ngân hàng của thợ lưu ngay trong bảng workers
+      `SELECT bank_name, bank_account_number AS account_number, bank_account_holder AS account_holder,
+            bank_updated_at AS updated_at
+     FROM workers WHERE user_id = $1 AND bank_name IS NOT NULL`,
       [id],
     ),
   ]);
 
   if (!profile.rows[0]) throw new AppError(404, 'Không tìm thấy thợ');
+  const { offers_taken, offers_missed, ...worker } = profile.rows[0];
 
   return {
-    worker: profile.rows[0],
+    worker: { ...worker, acceptance_rate: acceptanceRate(offers_taken, offers_missed) },
     skills: skills.rows,
     documents: documents.rows,
     stats: stats.rows[0],
@@ -132,9 +140,18 @@ const DOC_LABEL = {
   id_card_front: 'CCCD mặt trước',
   id_card_back: 'CCCD mặt sau',
   portrait: 'Ảnh chân dung',
-  certificate: 'Chứng chỉ nghề',
-  other: 'Giấy tờ khác',
+  certificate: 'Chứng chỉ',
 };
+
+// [B] Mỗi loại ảnh bắt buộc chỉ giữ 1 ảnh đã duyệt: ảnh mới được duyệt thì xoá ảnh cũ cùng loại
+const dropReplacedDocs = (client, workerId) =>
+  client.query(
+    `DELETE FROM worker_documents d
+     WHERE d.worker_id = $1 AND d.doc_type <> 'certificate'
+       AND EXISTS (SELECT 1 FROM worker_documents n WHERE n.worker_id = d.worker_id AND n.doc_type = d.doc_type
+                     AND n.status = 'approved' AND (n.created_at, n.id) > (d.created_at, d.id))`,
+    [workerId],
+  );
 // Trùng với REQUIRED_DOCS của app thợ (services/worker/profile.service.js)
 const REQUIRED_DOCS = ['id_card_front', 'id_card_back', 'portrait'];
 
@@ -168,6 +185,7 @@ export const reviewWorker = async (id, adminId, status, note) => {
          WHERE worker_id = $1 AND status = 'pending'`,
         [id, adminId],
       );
+      await dropReplacedDocs(client, id);
       const { rows: ok } = await client.query(
         `SELECT DISTINCT doc_type::text AS doc_type FROM worker_documents WHERE worker_id = $1 AND status = 'approved'`,
         [id],
@@ -213,6 +231,7 @@ export const reviewDocument = async (workerId, docId, adminId, status, reason) =
       [docId, workerId, status, status === 'rejected' ? reason : null, adminId],
     );
     if (!rows[0]) throw new AppError(404, 'Không tìm thấy giấy tờ');
+    if (status === 'approved') await dropReplacedDocs(client, workerId);
 
     // Thợ đang hoạt động mà giấy bắt buộc không còn bản nào hợp lệ -> không còn đủ điều kiện (vd. CCCD giả)
     if (worker.verification_status === 'approved' && status === 'rejected' && REQUIRED_DOCS.includes(rows[0].doc_type)) {
@@ -246,7 +265,7 @@ export const listWorkerOrders = async (id, { group, page, pageSize }) => {
   const g = ORDER_GROUPS[group];
   const [list, counts] = await Promise.all([
     query(
-      `SELECT o.id, o.code, o.status, o.address_text, o.scheduled_at, o.created_at, o.accepted_at,
+      `SELECT o.id, o.code, o.status, o.address_text, o.created_at, o.accepted_at,
               o.completed_at, o.cancelled_at, o.cancel_reason,
               COALESCE(o.final_price, o.estimated_price)::float8 AS price,
               o.commission_amount::float8 AS commission_amount,
@@ -281,7 +300,7 @@ export const listWorkerOrders = async (id, { group, page, pageSize }) => {
 export const listWorkerReviews = async (id, { rating, page, pageSize }) => {
   const [list, dist] = await Promise.all([
     query(
-      `SELECT r.id, r.rating, r.comment, r.image_urls, r.is_flagged, r.flag_reason, r.created_at,
+      `SELECT r.id, r.rating, r.comment, r.image_urls, r.created_at,
               o.id AS order_id, o.code AS order_code, s.name AS service_name, u.full_name AS customer_name,
               COUNT(*) OVER()::int AS total
        FROM reviews r

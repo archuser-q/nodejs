@@ -1,9 +1,9 @@
 /**
- * Tải ảnh lên (dùng chung app thợ / app khách): giấy tờ thợ, ảnh trước/sau, ảnh chat, ảnh đại diện.  [Thành viên B]
+ * Tải ảnh lên (dùng chung app thợ / app khách): giấy tờ thợ, ảnh trước/sau, ảnh chat, ảnh đại diện.  [B]
  *
  *   POST /api/uploads   multipart/form-data, trường "file"   ->   201 { url, path, size, content_type }
  *
- * Ảnh lưu ở MEDIA_DIR (Docker: volume "media"), phục vụ tại /media/... ; tên file là chuỗi ngẫu nhiên
+ * Ảnh lưu ở MEDIA_DIR (mặc định thư mục media/), phục vụ tại /media/... ; tên file là chuỗi ngẫu nhiên
  * nên không đoán được đường dẫn. Định dạng nhận theo vài byte đầu của file (không tin Content-Type client gửi).
  */
 import crypto from 'crypto';

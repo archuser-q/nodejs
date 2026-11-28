@@ -1,11 +1,9 @@
 /**
- * App thợ: ví, hoa hồng, thu nhập theo ngày/tuần/tháng, rút tiền, đánh giá & hiệu suất.  [Thành viên B]
+ * App thợ: ví, thu nhập theo ngày / tuần / tháng, rút tiền, đánh giá của khách.  [B]
  *
- * Mô hình ví: nền tảng KHÔNG nhận tiền mặt, mọi đơn khách trả qua cổng thanh toán (MoMo / VNPay):
- *  - nền tảng giữ tiền, cộng vào ví thợ phần thực nhận (tổng - hoa hồng COMMISSION_RATE);
- *  - thợ rút tiền về tài khoản ngân hàng (demo: duyệt ngay; tắt WITHDRAWAL_AUTO_APPROVE thì admin duyệt).
+ * Không nhận tiền mặt: khách trả qua MoMo / VNPay -> nền tảng giữ tiền -> ví thợ cộng phần thực nhận
+ * (tổng tiền − 15 % phí) -> thợ tạo lệnh rút (trừ ví ngay) -> admin duyệt; từ chối thì hoàn tiền vào ví.
  * Số dư = workers.wallet_balance (không âm); mỗi biến động là 1 dòng worker_transactions (kèm balance_after).
- * Dữ liệu cũ có đơn tiền mặt (type 'commission' trừ ví) vẫn hiển thị đúng trong lịch sử.
  */
 import crypto from 'crypto';
 import { pool, q, sql } from '../../config/db.js';
@@ -15,16 +13,14 @@ import { transaction } from '../../utils/tx.js';
 import { givenName, money } from '../../utils/vn.js';
 import { notify } from '../shared/notify.service.js';
 import { commissionOf } from './state.js';
-import { explainTrust } from '../trust/trust.service.js';
 import { DAY, vnDayOfMonth, vnDayStart, vnKey, vnMonthStart, vnWeekStart, vnWeekday } from './time.js';
 
 const PAYMENT_LABEL = { momo: 'MoMo', vnpay: 'VNPay' };
 const WEEKDAY_SHORT = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
 const PERIOD_LABEL = { today: 'Hôm nay', week: 'Tuần này', month: 'Tháng này' };
-const PERFORMANCE_DAYS = 30;
 
 // ═════════════════════════════════════════════════════════════════════════
-// Bút toán ví
+// Sổ ví
 // ═════════════════════════════════════════════════════════════════════════
 
 /** Ghi 1 biến động ví (khoá dòng thợ để số dư không lệch khi 2 giao dịch cùng lúc). Đơn đã ghi loại này rồi thì bỏ qua. */
@@ -50,8 +46,8 @@ export async function addWalletTxn(db, { workerId, type, amount, orderId = null,
 }
 
 /**
- * Gọi khi thanh toán của đơn thành công (nối vào settlePayment của app khách, cùng transaction):
- * chốt hoa hồng của đơn + ghi bút toán ví thợ. Gọi lặp lại không sao (idempotent).
+ * Gọi khi khách thanh toán đơn thành công (từ settlePayment của app khách, cùng transaction):
+ * chốt phí nền tảng của đơn + cộng phần thực nhận vào ví thợ. Gọi lặp lại không sao (chỉ ghi 1 lần).
  */
 export async function recordPaidOrder(db, orderId) {
   const { rows } = await sql(
@@ -69,13 +65,12 @@ export async function recordPaidOrder(db, orderId) {
     orderId,
     commission,
   ]);
-  const rate = Math.round(settings.commissionRate * 100);
   return addWalletTxn(db, {
     workerId: r.worker_id,
     orderId,
     type: 'earning',
     amount: gross - commission,
-    note: `Thu nhập đơn ${r.code} (khách trả qua ${PAYMENT_LABEL[r.method] ?? r.method}, đã trừ phí ${rate}%)`,
+    note: `Đơn ${r.code} · ${PAYMENT_LABEL[r.method] ?? r.method}`,
     at: r.paid_at,
   });
 }
@@ -109,37 +104,22 @@ export async function incomeBetween(workerId, start, end) {
 }
 
 function windows(period, now) {
-  const today = vnDayStart(now);
-  let start;
-  let end;
-  let prevStart;
   if (period === 'today') {
-    start = today;
-    end = today + DAY;
-    prevStart = start - DAY;
-  } else if (period === 'week') {
-    start = vnWeekStart(now);
-    end = start + 7 * DAY;
-    prevStart = start - 7 * DAY;
-  } else {
-    start = vnMonthStart(now);
-    end = vnMonthStart(now, 1);
-    prevStart = vnMonthStart(now, -1);
+    const start = vnDayStart(now);
+    return { start, end: start + DAY };
   }
-  // So sánh "cùng kỳ": kỳ trước tính tới đúng thời điểm tương ứng (tuần này mới tới Thứ 3 thì so với T2–T3 tuần trước)
-  const elapsed = Math.min(now, end) - start;
-  return { start, end, prev: [prevStart, Math.min(start, prevStart + elapsed)] };
+  if (period === 'week') {
+    const start = vnWeekStart(now);
+    return { start, end: start + 7 * DAY };
+  }
+  return { start: vnMonthStart(now), end: vnMonthStart(now, 1) };
 }
-
-const percentChange = (cur, prev) => (prev > 0 ? Math.round(((cur - prev) / prev) * 1000) / 10 : null);
 
 export async function earningsSummary(workerId, period) {
   const now = Date.now();
-  const { start, end, prev } = windows(period, now);
+  const { start, end } = windows(period, now);
   const rows = await earningRows(workerId, start, end);
-  const prevRows = await earningRows(workerId, prev[0], prev[1]);
   const sum = (list, key) => list.reduce((s, r) => s + r[key], 0);
-  const net = sum(rows, 'net');
 
   // Biểu đồ: Hôm nay -> 7 ngày gần nhất; Tuần -> T2..CN; Tháng -> từng ngày trong tháng
   let days;
@@ -176,11 +156,8 @@ export async function earningsSummary(workerId, period) {
       orders: rows.length,
       gross: sum(rows, 'gross'),
       commission: sum(rows, 'commission'),
-      net,
-      avg_net_per_order: rows.length ? Math.round(net / rows.length) : 0,
+      net: sum(rows, 'net'),
     },
-    previous_net: sum(prevRows, 'net'),
-    change_percent: percentChange(net, sum(prevRows, 'net')),
     chart,
     unpaid_orders: unpaid[0].n,
     unpaid_amount: unpaid[0].amount,
@@ -214,10 +191,13 @@ const TX_FIELDS = 'id, type, amount, balance_after, note, order_id, withdrawal_i
 const WD_FIELDS = `id, amount, bank_name, account_number, account_holder, status, transaction_code, note,
                    created_at, processed_at`;
 
+/** Tài khoản ngân hàng của thợ (lưu ngay trong bảng workers); chưa liên kết thì trả null */
 export async function getBank(db, workerId) {
   const { rows } = await sql(
     db,
-    'SELECT bank_name, account_number, account_holder, updated_at FROM worker_bank_accounts WHERE worker_id = $1',
+    `SELECT bank_name, bank_account_number AS account_number, bank_account_holder AS account_holder,
+            bank_updated_at AS updated_at
+     FROM workers WHERE user_id = $1 AND bank_name IS NOT NULL`,
     [workerId],
   );
   return rows[0] ?? null;
@@ -241,62 +221,44 @@ export async function wallet(workerId) {
   };
 }
 
+/** Lịch sử ví; dòng rút tiền kèm trạng thái lệnh rút (pending / completed / rejected) */
 export async function transactions(workerId, { pageSize, offset }) {
   const { rows } = await q(
-    `SELECT ${TX_FIELDS}, COUNT(*) OVER()::int AS total FROM worker_transactions
-     WHERE worker_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`,
+    `SELECT t.id, t.type, t.amount, t.balance_after, t.note, t.order_id, t.withdrawal_id, t.created_at,
+            CASE WHEN t.type = 'withdraw' THEN wd.status END AS withdrawal_status,
+            COUNT(*) OVER()::int AS total
+     FROM worker_transactions t LEFT JOIN worker_withdrawals wd ON wd.id = t.withdrawal_id
+     WHERE t.worker_id = $1 ORDER BY t.created_at DESC, t.id DESC LIMIT $2 OFFSET $3`,
     [workerId, pageSize, offset],
   );
   return { items: rows.map(({ total, ...t }) => t), total: rows[0]?.total ?? 0 };
 }
 
+/** Thợ tạo lệnh rút: trừ ví ngay, lệnh chờ admin duyệt */
 export async function createWithdrawal(workerId, amount) {
-  return transaction(async (db, after) => {
-    // Khoá dòng thợ để 2 yêu cầu rút cùng lúc không vượt số dư
+  return transaction(async (db) => {
+    // Khoá dòng thợ để 2 lệnh rút cùng lúc không vượt số dư
     const { rows: w } = await sql(db, 'SELECT wallet_balance FROM workers WHERE user_id = $1 FOR UPDATE', [workerId]);
     const bank = await getBank(db, workerId);
     if (!bank) throw new AppError(400, 'Hãy liên kết tài khoản ngân hàng trước khi rút tiền');
     if (amount < settings.minWithdrawal) throw new AppError(400, `Số tiền rút tối thiểu ${money(settings.minWithdrawal)}`);
-    const balance = w[0]?.wallet_balance ?? 0;
-    if (amount > balance) throw new AppError(400, `Số dư khả dụng chỉ còn ${money(Math.max(0, balance))}`);
+    const balance = Number(w[0]?.wallet_balance ?? 0);
+    if (amount > balance) throw new AppError(400, `Số dư chỉ còn ${money(balance)}`);
 
-    const auto = settings.withdrawalAutoApprove;
     const { rows } = await sql(
       db,
-      `INSERT INTO worker_withdrawals (worker_id, amount, bank_name, account_number, account_holder,
-                                       status, transaction_code, processed_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $8 THEN NOW() END)
-       RETURNING ${WD_FIELDS}`,
-      [
-        workerId,
-        amount,
-        bank.bank_name,
-        bank.account_number,
-        bank.account_holder,
-        auto ? 'completed' : 'pending',
-        auto ? `SANDBOX-WD-${crypto.randomBytes(5).toString('hex').toUpperCase()}` : null,
-        auto,
-      ],
+      `INSERT INTO worker_withdrawals (worker_id, amount, bank_name, account_number, account_holder)
+       VALUES ($1, $2, $3, $4, $5) RETURNING ${WD_FIELDS}`,
+      [workerId, amount, bank.bank_name, bank.account_number, bank.account_holder],
     );
     const wd = rows[0];
-    const tail = bank.account_number.slice(-4);
     await addWalletTxn(db, {
       workerId,
       type: 'withdraw',
       amount: -amount,
       withdrawalId: wd.id,
-      note: `Rút tiền về ${bank.bank_name} ****${tail}`,
+      note: `${bank.bank_name} ****${bank.account_number.slice(-4)}`,
     });
-    if (auto) {
-      after(() =>
-        notify(workerId, {
-          title: 'Rút tiền thành công',
-          body: `${money(amount)} đã chuyển về ${bank.bank_name} ****${tail}`,
-          type: 'payment',
-          data: { withdrawal_id: wd.id },
-        }),
-      );
-    }
     return wd;
   });
 }
@@ -310,7 +272,7 @@ export async function listWithdrawals(workerId, { pageSize, offset }) {
   return { items: rows.map(({ total, ...w }) => w), total: rows[0]?.total ?? 0 };
 }
 
-/** Admin duyệt / từ chối lệnh rút (khi tắt WITHDRAWAL_AUTO_APPROVE). Từ chối thì hoàn tiền vào ví. */
+/** Admin duyệt / từ chối lệnh rút. Từ chối thì hoàn tiền vào ví (dòng 'refund'). */
 export async function processWithdrawal(id, adminId, approve, note = null) {
   return transaction(async (db, after) => {
     const { rows } = await sql(db, `SELECT ${WD_FIELDS}, worker_id FROM worker_withdrawals WHERE id = $1 FOR UPDATE`, [id]);
@@ -325,12 +287,20 @@ export async function processWithdrawal(id, adminId, approve, note = null) {
       [id, approve ? 'completed' : 'rejected', note, adminId, `WD-${crypto.randomBytes(5).toString('hex').toUpperCase()}`],
     );
     if (!approve) {
-      await addWalletTxn(db, { workerId: wd.worker_id, type: 'refund', amount: wd.amount, withdrawalId: wd.id, note: `Hoàn tiền lệnh rút #${wd.id}${note ? `: ${note}` : ''}` });
+      await addWalletTxn(db, {
+        workerId: wd.worker_id,
+        type: 'refund',
+        amount: wd.amount,
+        withdrawalId: wd.id,
+        note: `Lệnh rút #${wd.id}${note ? `: ${note}` : ''}`,
+      });
     }
     after(() =>
       notify(wd.worker_id, {
         title: approve ? 'Rút tiền thành công' : 'Lệnh rút tiền bị từ chối',
-        body: approve ? `${money(wd.amount)} đã chuyển về ${wd.bank_name}` : `${money(wd.amount)} đã được hoàn vào ví${note ? `. Lý do: ${note}` : ''}`,
+        body: approve
+          ? `${money(wd.amount)} đã chuyển về ${wd.bank_name}`
+          : `${money(wd.amount)} đã được hoàn vào ví${note ? `. Lý do: ${note}` : ''}`,
         type: 'payment',
         data: { withdrawal_id: wd.id },
       }),
@@ -353,7 +323,7 @@ export async function listAllWithdrawals({ status, pageSize, offset }) {
 }
 
 // ═════════════════════════════════════════════════════════════════════════
-// Đánh giá & hiệu suất
+// Đánh giá của khách
 // ═════════════════════════════════════════════════════════════════════════
 
 export async function reviews(workerId, rating, { pageSize, offset }) {
@@ -379,57 +349,5 @@ export async function reviews(workerId, rating, { pageSize, offset }) {
     items: rows.map(({ total, customer_name, ...r }) => ({ ...r, customer_name: givenName(customer_name) })),
     total: rows[0]?.total ?? 0,
     summary: { rating_avg: avg, rating_count: count, distribution },
-  };
-}
-
-export async function performance(workerId) {
-  const [{ rows: offers }, { rows: jobs }, { rows: w }, { rows: totalNet }] = await Promise.all([
-    q(
-      `SELECT COUNT(*)::int AS received,
-              COUNT(*) FILTER (WHERE status IN ('accepted', 'cancelled'))::int AS accepted,
-              COUNT(*) FILTER (WHERE status = 'rejected')::int AS rejected,
-              COUNT(*) FILTER (WHERE status = 'expired' AND reason IS NULL AND responded_at >= expires_at)::int AS expired,
-              COUNT(*) FILTER (WHERE status = 'cancelled')::int AS cancelled
-       FROM order_offers WHERE worker_id = $1 AND offered_at >= NOW() - make_interval(days => $2)`,
-      [workerId, PERFORMANCE_DAYS],
-    ),
-    q(
-      `SELECT COUNT(*)::int AS completed FROM orders
-       WHERE worker_id = $1 AND status = 'completed' AND completed_at >= NOW() - make_interval(days => $2)`,
-      [workerId, PERFORMANCE_DAYS],
-    ),
-    q(
-      `SELECT rating_avg, rating_count, trust_score, total_jobs, acceptance_rate, cancel_rate
-       FROM workers WHERE user_id = $1`,
-      [workerId],
-    ),
-    q(
-      `SELECT COALESCE(SUM(p.amount - COALESCE(o.commission_amount, ROUND(p.amount * $2))), 0) AS net
-       FROM payments p JOIN orders o ON o.id = p.order_id WHERE o.worker_id = $1 AND p.status = 'success'`,
-      [workerId, settings.commissionRate],
-    ),
-  ]);
-  const o = offers[0];
-  const answered = o.accepted + o.rejected + o.expired;
-  const completed = jobs[0].completed;
-  const p = w[0];
-  return {
-    period_days: PERFORMANCE_DAYS,
-    offers_received: o.received,
-    offers_accepted: o.accepted,
-    offers_rejected: o.rejected,
-    offers_expired: o.expired,
-    acceptance_rate: answered ? Math.round((o.accepted / answered) * 10000) / 10000 : null,
-    matching_acceptance_rate: p.acceptance_rate, // giá trị bộ ghép cặp đang dùng (đã làm mượt)
-    jobs_completed: completed,
-    jobs_cancelled_by_worker: o.cancelled,
-    completion_rate: completed + o.cancelled ? Math.round((completed / (completed + o.cancelled)) * 10000) / 10000 : null,
-    rating_avg: p.rating_count ? p.rating_avg : null,
-    rating_count: p.rating_count,
-    trust_score: p.trust_score,
-    // Giải thích điểm tin cậy cho thợ: 3 thành phần + trọng số (algorithms/trust.js)
-    trust: await explainTrust(pool, workerId),
-    total_completed: p.total_jobs,
-    total_net: totalNet[0].net,
   };
 }

@@ -1,72 +1,68 @@
+/*
+TÓM TẮT FILE account.controller.js: chứa các controller về tài khoản thợ (đăng ký, đăng nhập, hồ sơ, giấy tờ, ngân hàng, nhận đơn, thông báo).
+Hàm nào cũng cùng khuôn: nhận dữ liệu từ app -> kiểm tra dữ liệu xem có hợp lệ -> giao cho service, rồi nhận kết quả từ service gửi về app.
+Chỉ cần hiểu kỹ hàm register (Đăng ký). Các hàm khác đọc dòng chú thích để biết dùng cho chức năng nào.
+*/
 /** App thợ: đăng nhập, hồ sơ, giấy tờ, ngân hàng, bật/tắt nhận đơn, vị trí, trang chủ, danh mục, thông báo.  [B] */
-import * as auth from '../../services/worker/auth.service.js';
+import * as auth from '../../services/worker/auth.service.js'; //auth = file services/worker/auth.service.js (auth.register ở hàm register bên dưới là hàm trong file đó)
 import * as profile from '../../services/worker/profile.service.js';
 import * as jobs from '../../services/worker/job.service.js';
 import * as catalog from '../../services/customer/account.service.js';
+import * as customerAuth from '../../services/customer/auth.service.js';
 import * as notifyService from '../../services/shared/notify.service.js';
-import * as push from '../../services/shared/push.service.js';
-import { getBank } from '../../services/worker/finance.service.js';
-import { pool } from '../../config/db.js';
 import { AppError } from '../../utils/AppError.js';
 import * as v from '../../utils/validate.js';
 
-const body = (req) => req.body ?? {};
+const body = (req) => req.body ?? {}; //lấy dữ liệu app gửi lên (req.body); app không gửi gì thì coi như rỗng. Hàm nào cũng dùng
 
 // ── Đăng nhập ───────────────────────────────────────────────────────────────
 
-export const register = async (req, res) => {
-  const b = body(req);
-  const result = await auth.register({
-    fullName: v.text(b.full_name, 'họ tên', { min: 2, max: 100 }),
-    email: v.email(b.email),
-    phone: v.phone(b.phone, { required: false }),
-    password: v.password(b.password),
+// ===== ĐĂNG KÝ (RegisterScreen) — hàm mẫu, mọi hàm khác cùng khuôn =====
+export const register = async (req, res) => { //req = yêu cầu app gửi lên, res = câu trả lời gửi về app
+  const b = body(req); //1. NHẬN dữ liệu từ app (họ tên, email, mật khẩu)
+  const result = await auth.register({ //3. GIAO cho service (auth.register) và chờ, service xong thì NHẬN kết quả vào result (token + thông tin thợ)
+    fullName: v.text(b.full_name, 'họ tên', { min: 2, max: 100 }), //2. DÒNG NÀY VÀ HAI DÒNG DƯỚI: KIỂM TRA (chạy trước khi giao): họ tên 2–100 ký tự
+    email: v.email(b.email), //email đúng dạng
+    password: v.password(b.password), //mật khẩu ít nhất 8 ký tự, có cả chữ và số. Sai ô nào thì báo lỗi về app luôn, không giao cho service
   });
-  res.status(201).json(result);
+  res.status(201).json(result); //4. GỬI kết quả về app (201 = tạo mới thành công)
 };
 
-export const login = async (req, res) => {
+export const login = async (req, res) => { //Đăng nhập (LoginScreen)
   const b = body(req);
   const identifier = String(b.identifier ?? b.email ?? b.phone ?? '').trim();
-  if (!identifier || !b.password) throw new AppError(400, 'Vui lòng nhập email/số điện thoại và mật khẩu');
+  if (!identifier || !b.password) throw new AppError(400, 'Vui lòng nhập email/số điện thoại và mật khẩu'); //throw new AppError = báo lỗi về app, dừng hàm luôn
   res.json(await auth.login(identifier, String(b.password)));
 };
 
-export const providers = (req, res) => res.json(auth.providers());
-
-export const google = async (req, res) => {
-  const b = body(req);
-  res.json(await auth.socialLogin('google', { idToken: b.id_token || null, accessToken: b.access_token || null }));
+// Quên mật khẩu: mã 6 số gửi qua email (dùng chung với app khách, chỉ gửi cho tài khoản thợ)
+export const forgotPassword = async (req, res) => { //Quên mật khẩu bước 1: gửi mã về email
+  res.json(await customerAuth.forgotPassword(v.email(body(req).email), 'worker'));
 };
 
-export const facebook = async (req, res) => {
-  res.json(await auth.socialLogin('facebook', { accessToken: body(req).access_token || null }));
-};
-
-export const forgotPassword = async (req, res) => {
-  res.json(await auth.forgotPassword(v.email(body(req).email)));
-};
-
-export const resetPassword = async (req, res) => {
+export const resetPassword = async (req, res) => { //Quên mật khẩu bước 2: nhập mã + mật khẩu mới
   const b = body(req);
   if (!/^\d{6}$/.test(String(b.code ?? ''))) throw new AppError(400, 'Mã xác nhận gồm 6 chữ số');
-  await auth.resetPassword(v.email(b.email), String(b.code), v.password(b.new_password, 'mật khẩu mới'));
+  await customerAuth.resetPassword(v.email(b.email), String(b.code), v.password(b.new_password, 'mật khẩu mới'), 'worker');
   res.json({ message: 'Đặt lại mật khẩu thành công, hãy đăng nhập bằng mật khẩu mới' });
 };
 
-export const changePassword = async (req, res) => {
+export const changePassword = async (req, res) => { //Đổi mật khẩu (màn Tài khoản)
   const b = body(req);
+  //req.user.id = id thợ đang đăng nhập (dòng requireWorker bên routes đọc token rồi gắn vào). Các hàm từ đây trở xuống đều dùng
   await auth.changePassword(req.user.id, b.old_password ?? null, v.password(b.new_password, 'mật khẩu mới'));
   res.json({ message: 'Đổi mật khẩu thành công' });
 };
 
+//Mở app: AuthContext hỏi token này của ai
 export const authMe = (req, res) => res.json({ user: req.user });
 
 // ── Hồ sơ & xác minh ────────────────────────────────────────────────────────
 
+//Hồ sơ thợ đầy đủ (useWorkerMe trong AuthContext)
 export const me = async (req, res) => res.json(await profile.me(req.user.id));
 
-export const updateProfile = async (req, res) => {
+export const updateProfile = async (req, res) => { //Sửa thông tin cá nhân (họ tên, SĐT, ảnh, giới thiệu, số năm kinh nghiệm)
   const b = body(req);
   const f = {};
   if (b.full_name !== undefined) f.full_name = v.text(b.full_name, 'họ tên', { min: 2, max: 100 });
@@ -74,25 +70,18 @@ export const updateProfile = async (req, res) => {
   if (b.avatar_url !== undefined) f.avatar_url = b.avatar_url === null || b.avatar_url === '' ? null : v.url(b.avatar_url, 'ảnh đại diện');
   if (b.bio !== undefined) f.bio = v.text(b.bio, 'giới thiệu', { max: 1000, required: false });
   if (b.experience_years !== undefined) f.experience_years = v.int(b.experience_years, 'số năm kinh nghiệm', { min: 0, max: 60 });
-  if (b.service_radius_km !== undefined) f.service_radius_km = v.number(b.service_radius_km, 'bán kính nhận việc', { min: 1, max: 30 });
   res.json(await profile.updateProfile(req.user.id, f));
 };
 
-/**
- * PUT /skills { category_ids: [1, 2] }
- * Số năm kinh nghiệm là 1 con số chung của thợ (PATCH /profile experience_years), áp dụng cho mọi nhóm đã chọn.
- * Vẫn nhận dạng cũ { skills: [{ category_id }] } (bỏ qua years) để app bản cũ không lỗi.
- */
-export const setSkills = async (req, res) => {
-  const b = body(req);
-  const raw = Array.isArray(b.category_ids) ? b.category_ids : Array.isArray(b.skills) ? b.skills.map((s) => s?.category_id) : null;
-  if (!raw || !raw.length) throw new AppError(400, 'Chọn ít nhất 1 nhóm dịch vụ nhận làm');
+/** PUT /skills { category_ids: [1, 2] }. Số năm kinh nghiệm là 1 con số chung của thợ (PATCH /profile experience_years) */
+export const setSkills = async (req, res) => { //Chọn nhóm dịch vụ nhận làm
+  const raw = body(req).category_ids;
+  if (!Array.isArray(raw) || !raw.length) throw new AppError(400, 'Chọn ít nhất 1 nhóm dịch vụ nhận làm');
   if (raw.length > 30) throw new AppError(400, 'Chọn tối đa 30 nhóm dịch vụ');
   res.json(await profile.setSkills(req.user.id, raw.map((x) => v.id(x, 'Nhóm dịch vụ'))));
 };
 
-export const listDocuments = async (req, res) => res.json(await profile.listDocuments(req.user.id));
-
+//Giấy tờ (CCCD, chứng chỉ…): thêm ảnh / xoá ảnh
 export const addDocument = async (req, res) => {
   const b = body(req);
   const docType = v.oneOf(b.doc_type, profile.DOC_TYPES, 'loại giấy tờ');
@@ -102,13 +91,13 @@ export const addDocument = async (req, res) => {
 
 export const deleteDocument = async (req, res) => {
   await profile.deleteDocument(req.user.id, v.id(req.params.id));
-  res.json({ message: 'Đã xoá giấy tờ' });
+  res.json({ message: 'Đã xoá ảnh' });
 };
 
+//Bấm "Gửi hồ sơ" cho admin duyệt
 export const submitVerification = async (req, res) => res.json(await profile.submitVerification(req.user.id));
 
-export const getBankAccount = async (req, res) => res.json(await getBank(pool, req.user.id));
-
+//Lưu tài khoản ngân hàng nhận tiền rút
 export const setBankAccount = async (req, res) => {
   const b = body(req);
   const holder = v.text(b.account_holder, 'tên chủ tài khoản', { min: 2, max: 150 }).toUpperCase();
@@ -119,7 +108,7 @@ export const setBankAccount = async (req, res) => {
 
 // ── Nhận đơn, vị trí, trang chủ ─────────────────────────────────────────────
 
-const coords = (b, required) => {
+const coords = (b, required) => { //kiểm tra vĩ độ, kinh độ app gửi lên (dùng cho 2 hàm bật nhận đơn và cập nhật vị trí)
   const hasLat = b.latitude !== undefined && b.latitude !== null;
   const hasLng = b.longitude !== undefined && b.longitude !== null;
   if (!hasLat && !hasLng && !required) return null;
@@ -130,39 +119,35 @@ const coords = (b, required) => {
   };
 };
 
-export const home = async (req, res) => {
+export const home = async (req, res) => { //Trang chủ
   res.json(await profile.home(req.user.id, { currentOffer: jobs.currentOffer, jobItems: jobs.jobItems }));
 };
 
-export const setAvailability = async (req, res) => {
+export const setAvailability = async (req, res) => { //Bật / tắt nhận đơn
   const b = body(req);
   if (typeof b.online !== 'boolean') throw new AppError(400, 'Thiếu trạng thái bật/tắt nhận đơn');
   res.json(await profile.setAvailability(req.user.id, b.online, coords(b, false)));
 };
 
-export const updateLocation = async (req, res) => {
+export const updateLocation = async (req, res) => { //App gửi vị trí mới của thợ
   const c = coords(body(req), true);
   res.json(await profile.updateLocation(req.user.id, c.latitude, c.longitude));
 };
 
-// ── Danh mục dịch vụ (dùng lại API danh mục của app khách) ──────────────────
+// ── Danh mục dịch vụ ────────────────────────────────────────────────────────
 
 export const categories = async (req, res) => res.json(await catalog.listCategories());
 
-export const services = async (req, res) => {
-  const categoryId = req.query.category_id ? v.id(req.query.category_id, 'Danh mục') : null;
-  res.json(await catalog.listServices({ categoryId, search: req.query.search?.trim() }));
-};
+/** Các dịch vụ cụ thể của mọi nhóm (màn Nhóm dịch vụ nhận làm) */
+export const services = async (req, res) => res.json(await profile.catalogServices());
 
 // ── Thông báo (dùng chung bảng notifications với app khách) ─────────────────
 
-export const listNotifications = async (req, res) => {
+export const listNotifications = async (req, res) => { //Thông báo: danh sách / đánh dấu đã đọc
   const p = v.paging(req.query, 30);
-  const result = await notifyService.listNotifications(req.user.id, { unreadOnly: req.query.unread_only === 'true', ...p });
+  const result = await notifyService.listNotifications(req.user.id, { unreadOnly: false, ...p });
   res.json({ ...result, page: p.page, pageSize: p.pageSize });
 };
-
-export const unreadCount = async (req, res) => res.json(await notifyService.unreadCount(req.user.id));
 
 export const markNotificationRead = async (req, res) => {
   const n = await notifyService.markRead(req.user.id, v.id(req.params.id));
@@ -171,14 +156,3 @@ export const markNotificationRead = async (req, res) => {
 };
 
 export const markAllNotificationsRead = async (req, res) => res.json(await notifyService.markAllRead(req.user.id));
-
-export const registerDevice = async (req, res) => {
-  const b = body(req);
-  await push.registerDevice(req.user.id, v.text(b.token, 'token', { max: 255 }), v.oneOf(b.platform, ['android', 'ios', 'web'], 'nền tảng'));
-  res.status(201).json({ message: 'Đã đăng ký thiết bị' });
-};
-
-export const removeDevice = async (req, res) => {
-  await push.removeDevice(req.user.id, String(req.params.token ?? ''));
-  res.json({ message: 'Đã gỡ thiết bị' });
-};

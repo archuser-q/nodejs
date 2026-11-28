@@ -1,7 +1,7 @@
 /**
  * Đăng ký / đăng nhập App Khách hàng: email (hoặc SĐT) + mật khẩu, Google, Facebook, quên / đổi mật khẩu.
  * Làm theo cùng cách với app thợ (services/worker/auth.service.js) và dùng lại phần xác minh Google/Facebook
- * (services/worker/social.js), bảng password_reset_codes và mail.service của thành viên B — không sửa các file đó.
+ * (services/customer/social.js), bảng password_reset_codes và mail.service của thành viên B — không sửa các file đó.
  */
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
@@ -13,7 +13,7 @@ import { signToken } from '../../utils/jwt.js';
 import { transaction } from '../../utils/tx.js';
 import { USER_FIELDS } from '../../middlewares/requireCustomer.js';
 import { sendEmail, smtpConfigured } from '../shared/mail.service.js';
-import { facebookEnabled, googleClientIds, verifyFacebook, verifyGoogle } from '../worker/social.js';
+import { facebookEnabled, googleClientIds, verifyFacebook, verifyGoogle } from './social.js';
 
 const ROLE_LABEL = { customer: 'khách hàng', worker: 'thợ', admin: 'quản trị' };
 const MAX_RESET_ATTEMPTS = 5;
@@ -145,11 +145,12 @@ export async function socialLogin(provider, tokens) {
 
 // ── Quên mật khẩu (mã 6 số qua email, dùng chung bảng password_reset_codes) ──
 
-export async function forgotPassword(email) {
+/** role: 'customer' (app khách) hoặc 'worker' (app thợ dùng chung, [B]) — mã chỉ gửi cho tài khoản đúng loại */
+export async function forgotPassword(email, role = 'customer') {
   const generic = `Nếu email đã đăng ký, mã xác nhận gồm 6 chữ số đã được gửi tới hộp thư (hiệu lực ${settings.passwordResetCodeMinutes} phút)`;
   const user = await findByEmail(pool, email);
-  // Không tiết lộ email có tồn tại hay không, và không gửi mã cho tài khoản thợ / admin qua app khách
-  if (!user || user.status !== 'active' || user.role !== 'customer') return { message: generic };
+  // Không tiết lộ email có tồn tại hay không, và không gửi mã cho tài khoản khác loại (VD tài khoản admin)
+  if (!user || user.status !== 'active' || user.role !== role) return { message: generic };
 
   const { rows: last } = await q(
     `SELECT EXTRACT(EPOCH FROM NOW() - created_at) AS ago FROM password_reset_codes
@@ -167,20 +168,20 @@ export async function forgotPassword(email) {
       [user.id, await bcrypt.hash(code, 10), settings.passwordResetCodeMinutes],
     );
   });
-  await sendEmail(
+  const sent = await sendEmail(
     user.email,
     '[Thợ Nhanh] Mã đặt lại mật khẩu',
     `Xin chào ${user.full_name},\n\nMã đặt lại mật khẩu của bạn là: ${code}\n` +
       `Mã có hiệu lực trong ${settings.passwordResetCodeMinutes} phút. Nếu bạn không yêu cầu, hãy bỏ qua email này.\n\nThợ Nhanh`,
   );
-  // Môi trường dev chưa có SMTP: trả mã về để thử (không bao giờ trả khi chạy production)
-  return !isProd && !smtpConfigured() ? { message: generic, debug_code: code } : { message: generic };
+  // Chạy thử (không phải production) mà chưa cấu hình SMTP / gửi lỗi: trả mã về app để vẫn thử được  [B]
+  return !isProd && !sent ? { message: generic, debug_code: code } : { message: generic };
 }
 
-export async function resetPassword(email, code, newPassword) {
+export async function resetPassword(email, code, newPassword, role = 'customer') {
   const invalid = new AppError(400, 'Mã xác nhận không đúng hoặc đã hết hạn');
   const user = await findByEmail(pool, email);
-  if (!user || user.role !== 'customer') throw invalid;
+  if (!user || user.role !== role) throw invalid;
   const ok = await transaction(async (db) => {
     const { rows } = await sql(
       db,

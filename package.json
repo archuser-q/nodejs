@@ -10,10 +10,9 @@
     "migrate:create": "node-pg-migrate create -m migrations -j sql",
     "create-admin": "node scripts/create-admin.js",
     "seed:demo": "node scripts/seed-demo.js",
+    "db:reset": "node scripts/reset-db.js",
     "bots": "node scripts/worker-bots.js",
     "demo:customer": "node scripts/demo-customer.js",
-    "benchmark": "node scripts/benchmark-matching.js",
-    "trust:recalc": "node scripts/recalc-trust.js",
     "test": "node test/setup-db.js && node --test --test-concurrency=1 \"test/*.test.js\"",
     "test:algo": "node --test test/algorithms.test.js"
   },

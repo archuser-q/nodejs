@@ -2,7 +2,7 @@ import { pool, query } from '../../config/db.js';
 import { AppError } from '../../utils/AppError.js';
 import { emitToUser } from '../../realtime/socket.js';
 import { emitOrderUpdated, notify } from '../shared/notify.service.js';
-import { refreshAvailability } from '../worker/state.js';
+import { closeOrderOffers } from '../matching/dispatch.service.js'; // [B]
 
 export const listOrders = async ({ search, status, from, to, page, pageSize }) => {
   const params = [];
@@ -29,7 +29,7 @@ export const listOrders = async ({ search, status, from, to, page, pageSize }) =
   params.push(pageSize, (page - 1) * pageSize);
 
   const { rows } = await query(
-    `SELECT o.id, o.code, o.status, o.matching_mode, o.created_at, o.scheduled_at, o.address_text,
+    `SELECT o.id, o.code, o.status, o.created_at, o.address_text,
             COALESCE(o.final_price, o.estimated_price)::float8 AS price,
             c.full_name AS customer_name, c.phone AS customer_phone,
             w.full_name AS worker_name, s.name AS service_name, cat.name AS category_name,
@@ -50,11 +50,11 @@ export const listOrders = async ({ search, status, from, to, page, pageSize }) =
 };
 
 export const getOrderDetail = async (id) => {
-  const [order, history, quotes, payments, review, photos, offers, trail, dispatch] = await Promise.all([
+  const [order, history, quotes, payments, review, photos, offers] = await Promise.all([
     query(
-      `SELECT o.id, o.code, o.status, o.matching_mode, o.address_text, o.description, o.image_urls,
-              o.scheduled_at, o.created_at, o.accepted_at, o.started_at, o.completed_at,
-              o.cancelled_at, o.cancel_reason, o.warranty_until, o.safety_checked_at,
+      `SELECT o.id, o.code, o.status, o.address_text, o.description, o.image_urls,
+              o.created_at, o.accepted_at, o.started_at, o.completed_at,
+              o.cancelled_at, o.cancel_reason, o.warranty_until,
               o.estimated_price::float8 AS estimated_price, o.extra_amount::float8 AS extra_amount,
               o.final_price::float8 AS final_price, o.commission_amount::float8 AS commission_amount,
               ST_Y(o.location::geometry) AS lat, ST_X(o.location::geometry) AS lng,
@@ -90,7 +90,7 @@ export const getOrderDetail = async (id) => {
       [id],
     ),
     query(
-      `SELECT id, rating, comment, is_flagged, created_at FROM reviews WHERE order_id = $1`,
+      `SELECT id, rating, comment, created_at FROM reviews WHERE order_id = $1`,
       [id],
     ),
     // Ảnh trước / sau khi sửa do thợ chụp trên app thợ (bằng chứng khi có khiếu nại)
@@ -98,25 +98,14 @@ export const getOrderDetail = async (id) => {
       `SELECT id, kind, url, created_at FROM order_photos WHERE order_id = $1 ORDER BY kind DESC, created_at`,
       [id],
     ),
-    // Lịch sử lời mời của bộ điều phối: mời ai, đợt mấy, điểm phù hợp, thợ trả lời thế nào
+    // [B] Lịch sử lời mời: mời ai, hạng mấy trong danh sách ứng viên, điểm phù hợp, thợ trả lời thế nào
     query(
-      `SELECT f.id, f.worker_id, u.full_name AS worker_name, f.mode, f.round, f.rank_position,
-              f.score::float8 AS score, f.distance_km::float8 AS distance_km, f.status, f.reason,
+      `SELECT f.id, f.worker_id, u.full_name AS worker_name, f.rank_position,
+              f.score::float8 AS score, f.distance_km::float8 AS distance_km, f.status, f.cancel_reason,
               f.offered_at, f.expires_at, f.responded_at
        FROM order_offers f JOIN users u ON u.id = f.worker_id
        WHERE f.order_id = $1
-       ORDER BY f.offered_at, f.rank_position NULLS LAST`,
-      [id],
-    ),
-    // Vết di chuyển của thợ khi làm đơn này (app thợ gửi ~20 giây / điểm)
-    query(
-      `SELECT ST_Y(location::geometry) AS lat, ST_X(location::geometry) AS lng, recorded_at
-       FROM worker_location_logs WHERE order_id = $1 ORDER BY recorded_at LIMIT 2000`,
-      [id],
-    ),
-    query(
-      `SELECT mode, rounds, offers_sent, last_candidates, next_attempt_at, last_attempt_at, deadline_at, created_at
-       FROM order_dispatches WHERE order_id = $1`,
+       ORDER BY f.offered_at, f.id`,
       [id],
     ),
   ]);
@@ -131,8 +120,6 @@ export const getOrderDetail = async (id) => {
     review: review.rows[0] ?? null,
     photos: photos.rows,
     offers: offers.rows,
-    trail: trail.rows,
-    dispatch: dispatch.rows[0] ?? null,
   };
 };
 
@@ -163,13 +150,8 @@ export const cancelOrder = async (id, adminId, reason) => {
        VALUES ($1, $2, 'cancelled', $3, $4)`,
       [id, order.status, adminId, reason],
     );
-    // [B] đóng lời mời đang mở, tính lại cờ bận của thợ (thay vì đặt thẳng FALSE)
-    const { rows: closed } = await client.query(
-      `UPDATE order_offers SET status = 'expired', responded_at = NOW(), reason = 'closed'
-       WHERE order_id = $1 AND status = 'offered' RETURNING id, worker_id`,
-      [id],
-    );
-    if (order.worker_id) await refreshAvailability(client, order.worker_id);
+    // [B] đóng lời mời đang mở (không tính là thợ bỏ lỡ)
+    const closed = await closeOrderOffers(client, id);
 
     await client.query('COMMIT');
     after = { order, closed };
