@@ -11,7 +11,7 @@ import serviceRoutes from './service.routes.js';
 import orderRoutes from './order.routes.js';
 import complaintRoutes from './complaint.routes.js';
 import reportRoutes from './report.routes.js';
-import withdrawalRoutes from './withdrawal.routes.js'; // [B] duyệt rút tiền của thợ
+import withdrawalRoutes from './withdrawal.routes.js'; // [B] lịch sử rút tiền của thợ (chỉ xem)
 import monitorRoutes from './monitor.routes.js';
 import notificationRoutes from './notification.routes.js';
 import financeRoutes from './finance.routes.js';

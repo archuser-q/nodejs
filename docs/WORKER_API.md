@@ -26,7 +26,7 @@
 | `GET /auth/me` · `POST /auth/change-password` `{ old_password, new_password }` | |
 | `GET /me` | `user`, `profile` (`review_state`, số năm tự khai, sao, `cancel_rate` = tỷ lệ tự huỷ 30 ngày (null nếu chưa nhận đơn), `acceptance_rate`, `is_busy`…), `skills`, `documents` (mới → cũ), `bank_account`, `onboarding` (`missing`, `can_submit`, `reject_reasons`…), `settings` (phí 15 %, rút tối thiểu) |
 | `PATCH /profile` `{ full_name?, phone?, avatar_url?, bio?, experience_years? }` | trả lại `/me` |
-| `PUT /skills` `{ category_ids: [...] }` | nhóm dịch vụ nhận làm (`worker_skills`); trả lại `/me` |
+| `PUT /skills` `{ category_ids: [...] }` | nhóm dịch vụ nhận làm (`worker_skills`), trả lại danh sách nhóm đã lưu. Nhóm admin đã tắt (hoặc không còn dịch vụ nào bật) không tính là nhóm đang nhận, lưu lần sau tự bị bỏ |
 | `POST /documents` `{ doc_type, file_url }` · `DELETE /documents/:id` | xem mục **Giấy tờ** bên dưới |
 | `POST /verification/submit` | đủ SĐT + nhóm dịch vụ + 3 ảnh bắt buộc → chờ admin duyệt |
 | `PUT /bank-account` `{ bank_name, account_number, account_holder }` | tài khoản nhận tiền rút |
@@ -60,9 +60,9 @@
 |---|---|
 | `GET /earnings/summary?period=today\|week\|month` | thực nhận, số đơn đã thanh toán, phí nền tảng, biểu đồ theo ngày |
 | `GET /earnings` | từng đơn đã được trả tiền |
-| `GET /wallet` | số dư, số rút được, tiền đang chờ rút, mức rút tối thiểu, ngân hàng, vài giao dịch gần nhất |
-| `GET /wallet/transactions` | lịch sử ví (`earning`, `withdraw`, `refund`), lệnh rút kèm trạng thái |
-| `POST /wallet/withdrawals` `{ amount }` · `GET /wallet/withdrawals` | rút tối thiểu 50.000đ, cần ngân hàng; trừ ví ngay, chờ admin duyệt (từ chối thì hoàn lại) |
+| `GET /wallet` | số dư, số rút được, mức rút tối thiểu, ngân hàng |
+| `GET /wallet/transactions?kind=all\|in\|out` | lịch sử ví, 3 tab Toàn bộ / Tiền vào / Tiền rút; dòng rút tiền kèm mã giao dịch |
+| `POST /wallet/withdrawals` `{ amount }` | rút tối thiểu 50.000đ, cần ngân hàng, không vượt số dư; trừ ví và thành công ngay (giả lập chuyển khoản, mã `SANDBOX-WD-...`), có thông báo "Rút tiền thành công" |
 | `GET /reviews?rating=` | đánh giá của khách + tổng hợp (trung bình, số lượt, phân bố sao) |
 | `GET /notifications` · `PATCH /notifications/read-all` · `PATCH /notifications/:id/read` | |
 
@@ -120,4 +120,4 @@ phần đó trừ 15 %.
 |---|---|
 | `GET /api/admin/workers/:id` | có `documents` kèm `is_current` (ảnh mới nhất mỗi loại; chứng chỉ luôn là ảnh hiện hành) |
 | `PATCH /api/admin/workers/:id/verification` · `PATCH /api/admin/workers/:id/documents/:docId` | duyệt cả hồ sơ / từng ảnh; duyệt xong thì xoá ảnh cũ bị thay |
-| `GET /api/admin/withdrawals?status=` · `POST /api/admin/withdrawals/:id/approve` · `.../reject` `{ note }` | duyệt / từ chối lệnh rút tiền (`src/routes/admin/withdrawal.routes.js`) |
+| `GET /api/admin/withdrawals` | lịch sử rút tiền, chỉ xem (`src/routes/admin/withdrawal.routes.js`) |

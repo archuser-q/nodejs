@@ -20,7 +20,7 @@ const str = (key) => process.env[key]?.trim() || null;
 export const settings = {
   // ── Thu nhập, ví ─────────────────────────────────────────────────────────
   // Khách trả qua MoMo / VNPay, không nhận tiền mặt: nền tảng giữ tiền -> ví thợ cộng phần thực nhận
-  // -> thợ tạo lệnh rút -> admin duyệt ở web quản trị.
+  // -> thợ rút về ngân hàng, thành công ngay (giả lập chuyển khoản, không cần admin duyệt).
   commissionRate: num('COMMISSION_RATE', 0.15), // phí nền tảng trên tổng tiền đơn
   minWithdrawal: num('MIN_WITHDRAWAL', 50_000),
 

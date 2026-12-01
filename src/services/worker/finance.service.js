@@ -2,7 +2,8 @@
  * App thợ: ví, thu nhập theo ngày / tuần / tháng, rút tiền, đánh giá của khách.  [B]
  *
  * Không nhận tiền mặt: khách trả qua MoMo / VNPay -> nền tảng giữ tiền -> ví thợ cộng phần thực nhận
- * (tổng tiền − 15 % phí) -> thợ tạo lệnh rút (trừ ví ngay) -> admin duyệt; từ chối thì hoàn tiền vào ví.
+ * (tổng tiền − 15 % phí) -> thợ rút về ngân hàng: trừ ví và báo thành công ngay (giả lập chuyển khoản,
+ * giống thanh toán MoMo / VNPay giả lập phía khách; không cần admin duyệt).
  * Số dư = workers.wallet_balance (không âm); mỗi biến động là 1 dòng worker_transactions (kèm balance_after).
  */
 import crypto from 'crypto';
@@ -187,7 +188,6 @@ export async function earningsHistory(workerId, { pageSize, offset }) {
 // Ví & rút tiền
 // ═════════════════════════════════════════════════════════════════════════
 
-const TX_FIELDS = 'id, type, amount, balance_after, note, order_id, withdrawal_id, created_at';
 const WD_FIELDS = `id, amount, bank_name, account_number, account_holder, status, transaction_code, note,
                    created_at, processed_at`;
 
@@ -204,10 +204,8 @@ export async function getBank(db, workerId) {
 }
 
 export async function wallet(workerId) {
-  const [{ rows: w }, { rows: pending }, { rows: recent }, bank] = await Promise.all([
+  const [{ rows: w }, bank] = await Promise.all([
     q('SELECT wallet_balance FROM workers WHERE user_id = $1', [workerId]),
-    q("SELECT COALESCE(SUM(amount), 0) AS s FROM worker_withdrawals WHERE worker_id = $1 AND status = 'pending'", [workerId]),
-    q(`SELECT ${TX_FIELDS} FROM worker_transactions WHERE worker_id = $1 ORDER BY created_at DESC, id DESC LIMIT 10`, [workerId]),
     getBank(pool, workerId),
   ]);
   const balance = w[0]?.wallet_balance ?? 0;
@@ -215,28 +213,34 @@ export async function wallet(workerId) {
     balance,
     available_for_withdrawal: Math.max(0, balance),
     min_withdrawal: settings.minWithdrawal,
-    pending_withdrawal: pending[0].s,
     bank_account: bank,
-    recent,
   };
 }
 
-/** Lịch sử ví; dòng rút tiền kèm trạng thái lệnh rút (pending / completed / rejected) */
-export async function transactions(workerId, { pageSize, offset }) {
+/** Bộ lọc 3 tab của màn Lịch sử ví: Toàn bộ / Tiền vào / Tiền rút */
+const TX_KIND = { all: 'TRUE', in: 't.amount > 0', out: "t.type = 'withdraw'" };
+
+/** Lịch sử ví (mới nhất trước). kind: all = toàn bộ · in = tiền vào (thu nhập đơn) · out = tiền rút; dòng rút tiền kèm mã giao dịch */
+export async function transactions(workerId, { kind = 'all', pageSize, offset }) {
   const { rows } = await q(
     `SELECT t.id, t.type, t.amount, t.balance_after, t.note, t.order_id, t.withdrawal_id, t.created_at,
-            CASE WHEN t.type = 'withdraw' THEN wd.status END AS withdrawal_status,
+            wd.transaction_code,
             COUNT(*) OVER()::int AS total
      FROM worker_transactions t LEFT JOIN worker_withdrawals wd ON wd.id = t.withdrawal_id
-     WHERE t.worker_id = $1 ORDER BY t.created_at DESC, t.id DESC LIMIT $2 OFFSET $3`,
+     WHERE t.worker_id = $1 AND ${TX_KIND[kind]}
+     ORDER BY t.created_at DESC, t.id DESC LIMIT $2 OFFSET $3`,
     [workerId, pageSize, offset],
   );
   return { items: rows.map(({ total, ...t }) => t), total: rows[0]?.total ?? 0 };
 }
 
-/** Thợ tạo lệnh rút: trừ ví ngay, lệnh chờ admin duyệt */
+/**
+ * Thợ rút tiền: kiểm tra (đã liên kết ngân hàng, từ mức tối thiểu, không vượt số dư) -> trừ ví -> lệnh rút "Thành công" ngay.
+ * App chưa nối dịch vụ chi hộ của ngân hàng nên việc chuyển khoản là GIẢ LẬP (mã giao dịch SANDBOX-WD-...),
+ * giống thanh toán MoMo / VNPay giả lập phía khách. Không có bước admin duyệt.
+ */
 export async function createWithdrawal(workerId, amount) {
-  return transaction(async (db) => {
+  return transaction(async (db, after) => {
     // Khoá dòng thợ để 2 lệnh rút cùng lúc không vượt số dư
     const { rows: w } = await sql(db, 'SELECT wallet_balance FROM workers WHERE user_id = $1 FOR UPDATE', [workerId]);
     const bank = await getBank(db, workerId);
@@ -247,77 +251,34 @@ export async function createWithdrawal(workerId, amount) {
 
     const { rows } = await sql(
       db,
-      `INSERT INTO worker_withdrawals (worker_id, amount, bank_name, account_number, account_holder)
-       VALUES ($1, $2, $3, $4, $5) RETURNING ${WD_FIELDS}`,
-      [workerId, amount, bank.bank_name, bank.account_number, bank.account_holder],
+      `INSERT INTO worker_withdrawals (worker_id, amount, bank_name, account_number, account_holder, status, transaction_code, processed_at)
+       VALUES ($1, $2, $3, $4, $5, 'completed', $6, NOW()) RETURNING ${WD_FIELDS}`,
+      [workerId, amount, bank.bank_name, bank.account_number, bank.account_holder, `SANDBOX-WD-${crypto.randomBytes(5).toString('hex').toUpperCase()}`],
     );
     const wd = rows[0];
-    await addWalletTxn(db, {
-      workerId,
-      type: 'withdraw',
-      amount: -amount,
-      withdrawalId: wd.id,
-      note: `${bank.bank_name} ****${bank.account_number.slice(-4)}`,
-    });
-    return wd;
-  });
-}
-
-export async function listWithdrawals(workerId, { pageSize, offset }) {
-  const { rows } = await q(
-    `SELECT ${WD_FIELDS}, COUNT(*) OVER()::int AS total FROM worker_withdrawals
-     WHERE worker_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
-    [workerId, pageSize, offset],
-  );
-  return { items: rows.map(({ total, ...w }) => w), total: rows[0]?.total ?? 0 };
-}
-
-/** Admin duyệt / từ chối lệnh rút. Từ chối thì hoàn tiền vào ví (dòng 'refund'). */
-export async function processWithdrawal(id, adminId, approve, note = null) {
-  return transaction(async (db, after) => {
-    const { rows } = await sql(db, `SELECT ${WD_FIELDS}, worker_id FROM worker_withdrawals WHERE id = $1 FOR UPDATE`, [id]);
-    const wd = rows[0];
-    if (!wd) throw new AppError(404, 'Không tìm thấy lệnh rút tiền');
-    if (wd.status !== 'pending') throw new AppError(400, 'Lệnh rút đã được xử lý');
-    const { rows: upd } = await sql(
-      db,
-      `UPDATE worker_withdrawals SET status = $2::text, note = $3, processed_by = $4, processed_at = NOW(),
-              transaction_code = CASE WHEN $2::text = 'completed' THEN $5 ELSE NULL END
-       WHERE id = $1 RETURNING ${WD_FIELDS}`,
-      [id, approve ? 'completed' : 'rejected', note, adminId, `WD-${crypto.randomBytes(5).toString('hex').toUpperCase()}`],
-    );
-    if (!approve) {
-      await addWalletTxn(db, {
-        workerId: wd.worker_id,
-        type: 'refund',
-        amount: wd.amount,
-        withdrawalId: wd.id,
-        note: `Lệnh rút #${wd.id}${note ? `: ${note}` : ''}`,
-      });
-    }
+    const account = `${bank.bank_name} ****${bank.account_number.slice(-4)}`;
+    await addWalletTxn(db, { workerId, type: 'withdraw', amount: -amount, withdrawalId: wd.id, note: account });
     after(() =>
-      notify(wd.worker_id, {
-        title: approve ? 'Rút tiền thành công' : 'Lệnh rút tiền bị từ chối',
-        body: approve
-          ? `${money(wd.amount)} đã chuyển về ${wd.bank_name}`
-          : `${money(wd.amount)} đã được hoàn vào ví${note ? `. Lý do: ${note}` : ''}`,
+      notify(workerId, {
+        title: 'Rút tiền thành công',
+        body: `${money(amount)} đã chuyển về ${account}`,
         type: 'payment',
         data: { withdrawal_id: wd.id },
       }),
     );
-    return upd[0];
+    return wd;
   });
 }
 
-export async function listAllWithdrawals({ status, pageSize, offset }) {
+/** Lịch sử rút tiền của mọi thợ (trang Tài chính của web admin, chỉ để xem) */
+export async function listAllWithdrawals({ pageSize, offset }) {
   const { rows } = await q(
     `SELECT wd.id, wd.worker_id, u.full_name AS worker_name, u.phone AS worker_phone, wd.amount, wd.bank_name,
-            wd.account_number, wd.account_holder, wd.status, wd.transaction_code, wd.note, wd.created_at, wd.processed_at,
+            wd.account_number, wd.account_holder, wd.status, wd.transaction_code, wd.created_at, wd.processed_at,
             COUNT(*) OVER()::int AS total
      FROM worker_withdrawals wd JOIN users u ON u.id = wd.worker_id
-     WHERE ($1::text IS NULL OR wd.status = $1)
-     ORDER BY (wd.status = 'pending') DESC, wd.created_at DESC LIMIT $2 OFFSET $3`,
-    [status ?? null, pageSize, offset],
+     ORDER BY wd.created_at DESC, wd.id DESC LIMIT $1 OFFSET $2`,
+    [pageSize, offset],
   );
   return { items: rows.map(({ total, ...w }) => w), total: rows[0]?.total ?? 0 };
 }

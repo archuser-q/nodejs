@@ -40,7 +40,7 @@ backend ở `backend-node/src/`.
 | Huỷ đơn | `jobs/JobDetailScreen` | `POST /orders/:id/cancel` | `job.service.js` → `requeueAfterWorkerCancel` | `orders`, `order_offers` |
 | Chat, gọi khách | `jobs/ChatScreen` | `/orders/:id/messages` | `services/customer/interaction.service.js` (dùng chung) | `messages` |
 | Thu nhập (biểu đồ ngày / tuần / tháng) | `earnings/EarningsScreen` | `/earnings/summary`, `/earnings` | `services/worker/finance.service.js` | `payments`, `orders` |
-| Ví, rút tiền, ngân hàng | `earnings/WalletScreens` | `/wallet`, `/wallet/transactions`, `/wallet/withdrawals`, `PUT /bank-account` | `finance.service.js` | `worker_transactions`, `worker_withdrawals`, `workers` (cột ngân hàng) |
+| Ví, rút tiền, ngân hàng | `earnings/WalletScreens` | `/wallet`, `/wallet/transactions?kind=`, `POST /wallet/withdrawals`, `PUT /bank-account` | `finance.service.js` | `worker_transactions`, `worker_withdrawals`, `workers` (cột ngân hàng) |
 | Đánh giá của khách | `account/ReviewsScreen` | `GET /reviews` | `finance.service.js` | `reviews` |
 | Thông báo | `common/NotificationsScreen` | `/notifications` | `services/shared/notify.service.js` | `notifications` |
 
@@ -83,7 +83,7 @@ accepted ─vuốt─> on_the_way ─vuốt─> arrived ────────
   phí nền tảng 15 % ghi `orders.commission_amount`, ví thợ cộng **85 %** (1 dòng `earning` trong `worker_transactions`,
   `balance_after` = số dư sau giao dịch).
 - Mỗi đơn chỉ ghi ví 1 lần: chỉ mục duy nhất `(order_id, type)`. Ví không âm: `CHECK (wallet_balance >= 0)`.
-- Rút tiền: trừ ví ngay (`withdraw`), lệnh chờ admin duyệt; từ chối thì hoàn lại (`refund`).
+- Rút tiền: kiểm tra ngân hàng, tối thiểu 50.000đ, không vượt số dư -> trừ ví (`withdraw`) và thành công ngay. Chuyển khoản là giả lập (mã `SANDBOX-WD-...`), giống thanh toán MoMo/VNPay giả lập phía khách; làm thật thì nối dịch vụ chi hộ của ngân hàng.
 
 ### 3.4. Hồ sơ và duyệt hồ sơ
 
@@ -135,7 +135,7 @@ erDiagram
     orders ||--o{ order_photos : "ảnh"
     workers ||--o{ worker_transactions : "sổ ví"
     workers ||--o{ worker_withdrawals : "rút tiền"
-    worker_withdrawals ||--o{ worker_transactions : "trừ / hoàn"
+    worker_withdrawals ||--o{ worker_transactions : "trừ ví"
 ```
 
 | Bảng | Ý nghĩa | Cột đáng nhớ |
@@ -145,7 +145,7 @@ erDiagram
 | `order_offers` | lời mời | `score`, `distance_km`, `rank_position`, `status` (offered / accepted / rejected / expired / closed / cancelled), `expires_at` |
 | `orders` (phần thợ) | đơn | `estimated_price`, `extra_amount`, `commission_amount`, `safety_checked_at` |
 | `order_extra_quotes` | báo giá phát sinh | `status` (pending / approved / rejected / cancelled) |
-| `worker_transactions` | sổ ví | `type` (earning / withdraw / refund), `amount`, `balance_after` |
+| `worker_transactions` | sổ ví | `type` (earning / withdraw), `amount`, `balance_after` |
 
 Không lưu những gì tính được: "thợ đang bận" = có đơn chưa xong; điểm tin cậy, tỷ lệ nhận đơn, tỷ lệ huỷ = đếm
 `order_offers` 30 ngày; kinh nghiệm, số đơn hôm nay = đếm `orders`. Nhờ vậy số liệu không bao giờ lệch.

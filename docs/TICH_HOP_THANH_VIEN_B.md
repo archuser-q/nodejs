@@ -31,7 +31,7 @@ Giao diện app thợ giữ nguyên bản gốc 15/11, chỉ bỏ các mục dư
 | Vết di chuyển của thợ (`worker_location_logs`) | chỉ cần vị trí mới nhất để ghép và để khách theo dõi |
 | Cột `workers.is_busy`, `workers.acceptance_rate` | tính lúc cần từ `orders` / `order_offers`, không lưu nên không lệch |
 | Giấy tờ loại "khác" | còn 3 ảnh bắt buộc + chứng chỉ (tối đa 5) |
-| Ví: nạp tiền, điều chỉnh, tự duyệt rút tiền | ví chỉ có `earning` / `withdraw` / `refund`; mọi lệnh rút chờ admin duyệt |
+| Ví: nạp tiền, điều chỉnh, admin duyệt rút tiền | ví chỉ có `earning` / `withdraw`; thợ rút là thành công ngay (giả lập chuyển khoản), admin chỉ xem lịch sử |
 | Báo cáo sự cố của thợ, Trung tâm trợ giúp, khiếu nại đánh giá | không có quy trình xử lý rõ ở phía admin |
 | Bảng giá vật tư cố định khi báo giá phát sinh | thợ nhập nội dung + số tiền, khách đồng ý là đủ |
 | App thợ: Google / Facebook, push, màn Máy chủ, bản web | không cần cho đồ án |
@@ -53,8 +53,8 @@ Giao diện app thợ giữ nguyên bản gốc 15/11, chỉ bỏ các mục dư
 - Bản đồ giám sát: bỏ `scheduled_at`, `dispatch_candidates` (còn `dispatch_offers`, `live_offers`).
 - Thợ: `is_busy`, `acceptance_rate` vẫn trả về nhưng là số tính ra; giấy tờ có 3 loại bắt buộc + `certificate`,
   mỗi ảnh có `is_current`; thợ đã duyệt gửi ảnh mới thì admin duyệt từng ảnh (duyệt xong ảnh cũ tự xoá).
-- Rút tiền: `/api/admin/withdrawals` (file `src/routes/admin/withdrawal.routes.js`).
-- Giao dịch ví: chỉ `earning`, `withdraw`, `refund`. Thanh toán: chỉ `momo`, `vnpay`.
+- Lịch sử rút tiền (chỉ xem): `GET /api/admin/withdrawals` (file `src/routes/admin/withdrawal.routes.js`).
+- Giao dịch ví: chỉ `earning`, `withdraw`. Thanh toán: chỉ `momo`, `vnpay`.
 
 **App khách** — mình đã sửa sẵn trong `ReactJS/thonhanh-customer-app`:
 

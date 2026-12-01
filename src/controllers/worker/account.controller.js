@@ -60,24 +60,28 @@ export const authMe = (req, res) => res.json({ user: req.user });
 // ── Hồ sơ & xác minh ────────────────────────────────────────────────────────
 
 //Hồ sơ thợ đầy đủ (useWorkerMe trong AuthContext)
-export const me = async (req, res) => res.json(await profile.me(req.user.id));
+export const me = async (req, res) => res.json(await profile.me(req.user.id)); //Lấy id của thợ đang đăng nhập, gọi hàm me trong profile.service.js để lấy hồ sơ, chờ xong rồi gửi hồ sơ đó về app
 
-export const updateProfile = async (req, res) => { //Sửa thông tin cá nhân (họ tên, SĐT, ảnh, giới thiệu, số năm kinh nghiệm)
-  const b = body(req);
-  const f = {};
-  if (b.full_name !== undefined) f.full_name = v.text(b.full_name, 'họ tên', { min: 2, max: 100 });
-  if (b.phone !== undefined) f.phone = v.phone(b.phone);
-  if (b.avatar_url !== undefined) f.avatar_url = b.avatar_url === null || b.avatar_url === '' ? null : v.url(b.avatar_url, 'ảnh đại diện');
-  if (b.bio !== undefined) f.bio = v.text(b.bio, 'giới thiệu', { max: 1000, required: false });
-  if (b.experience_years !== undefined) f.experience_years = v.int(b.experience_years, 'số năm kinh nghiệm', { min: 0, max: 60 });
-  res.json(await profile.updateProfile(req.user.id, f));
+export const updateProfile = async (req, res) => { //Cập nhật thông tin cá nhân (họ tên, SĐT, ảnh, giới thiệu, số năm kinh nghiệm)
+  const b = body(req); //1. NHẬN dữ liệu app gửi lên
+  const f = {}; //gói thông tin đã kiểm tra (chỉ gồm những thứ app có gửi)
+  //2. KIỂM TRA từng thông tin, cái nào có gửi thì kiểm tra rồi bỏ vào f; sai thì báo lỗi về app ngay
+  if (b.full_name !== undefined) f.full_name = v.text(b.full_name, 'họ tên', { min: 2, max: 100 }); //họ tên (full_name): 2–100 ký tự
+  if (b.phone !== undefined) f.phone = v.phone(b.phone); //số điện thoại (phone): đúng dạng SĐT
+  if (b.avatar_url !== undefined) f.avatar_url = b.avatar_url === null || b.avatar_url === '' ? null : v.url(b.avatar_url, 'ảnh đại diện'); //ảnh đại diện (avatar_url): để trống = bỏ ảnh, còn lại phải là địa chỉ ảnh đúng dạng
+  if (b.bio !== undefined) f.bio = v.text(b.bio, 'giới thiệu', { max: 1000, required: false }); //giới thiệu bản thân (bio): tối đa 1000 ký tự, được để trống
+  if (b.experience_years !== undefined) f.experience_years = v.int(b.experience_years, 'số năm kinh nghiệm', { min: 0, max: 60 }); //số năm kinh nghiệm (experience_years): số nguyên 0–60
+  res.json(await profile.updateProfile(req.user.id, f)); //3. GIAO cho hàm updateProfile trong profile.service.js (kèm id thợ đang đăng nhập + gói f), rồi GỬI hồ sơ mới về app
 };
 
 /** PUT /skills { category_ids: [1, 2] }. Số năm kinh nghiệm là 1 con số chung của thợ (PATCH /profile experience_years) */
 export const setSkills = async (req, res) => { //Chọn nhóm dịch vụ nhận làm
-  const raw = body(req).category_ids;
+  const raw = body(req).category_ids; //lấy danh sách id nhóm app gửi lên, VD [1, 3]
+  //không phải danh sách, hoặc danh sách rỗng -> báo lỗi, không lưu gì
   if (!Array.isArray(raw) || !raw.length) throw new AppError(400, 'Chọn ít nhất 1 nhóm dịch vụ nhận làm');
-  if (raw.length > 30) throw new AppError(400, 'Chọn tối đa 30 nhóm dịch vụ');
+  if (raw.length > 30) throw new AppError(400, 'Chọn tối đa 30 nhóm dịch vụ'); //quá 30 nhóm -> báo lỗi
+  //v.id: kiểm tra từng phần tử phải là số nguyên dương (sai thì báo "Nhóm dịch vụ không hợp lệ"), cái này ít khi gặp khi demo, chủ yếu chỉ để tránh việc ai cũng gửi được yêu cầu thẳng tới máy chủ nếu không phải người dùng app
+  //hợp lệ thì gọi hàm setSkills trong services/worker/profile.service.js, kèm id thợ đang đăng nhập (req.user.id), rồi gửi kết quả về app
   res.json(await profile.setSkills(req.user.id, raw.map((x) => v.id(x, 'Nhóm dịch vụ'))));
 };
 

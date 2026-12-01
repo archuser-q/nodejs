@@ -230,6 +230,20 @@ describe('Hồ sơ & xác minh', () => {
     status(await api('DELETE', `/api/worker/documents/${c1.id}`, { token: w.token }), 200);
   });
 
+  test('admin tắt nhóm dịch vụ thợ đang nhận: nhóm đó biến mất khỏi hồ sơ, thợ vẫn lưu được các nhóm còn lại', async () => {
+    const w = await h.registerWorker();
+    status(await api('PUT', '/api/worker/skills', { token: w.token, body: { category_ids: [C.CAT, C.CAT2] } }), 200);
+    status(await api('PATCH', `/api/admin/categories/${C.CAT2}`, { cookie: ADMIN, body: { is_active: false } }), 200);
+    // hồ sơ chỉ còn nhóm đang bật -> app không gửi nhóm đã tắt lên khi Lưu
+    assert.deepEqual((await myMe(w)).skills.map((s) => s.category_id), [C.CAT]);
+    status(await api('PUT', '/api/worker/skills', { token: w.token, body: { category_ids: [C.CAT] } }), 200);
+    assert.deepEqual((await sql('SELECT category_id FROM worker_skills WHERE worker_id = $1', [w.id])).map((r) => Number(r.category_id)), [C.CAT]);
+    // nhóm còn bật nhưng admin tắt hết dịch vụ trong nhóm: cũng không tính là nhóm đang nhận
+    status(await api('PATCH', `/api/admin/services/${C.SVC}`, { cookie: ADMIN, body: { is_active: false } }), 200);
+    const me = await myMe(w);
+    assert.deepEqual([me.skills.length, me.onboarding.has_skills], [0, false]);
+  });
+
   test('hồ sơ đang chờ duyệt mà xoá ảnh bắt buộc: phải gửi lại hồ sơ', async () => {
     const w = await h.registerWorker();
     await api('PATCH', '/api/worker/profile', { token: w.token, body: { phone: h.phone() } });
@@ -386,7 +400,7 @@ describe('Luồng đơn đầy đủ', () => {
     await api('POST', `/api/worker/orders/${oid}/messages/read`, { token: w1.token });
     assert.equal((await myJobs(w1)).items[0].unread_messages, 0);
 
-    // rút tiền: cần ngân hàng, tối thiểu 50.000đ, không vượt số dư; trừ ví ngay, chờ admin duyệt
+    // rút tiền: cần ngân hàng, tối thiểu 50.000đ, không vượt số dư; trừ ví và thành công ngay (giả lập chuyển khoản)
     status(await api('POST', '/api/worker/wallet/withdrawals', { token: w1.token, body: { amount: 100000 } }), 400); // chưa có ngân hàng
     const bank = await api('PUT', '/api/worker/bank-account', { token: w1.token, body: { bank_name: 'Vietcombank', account_number: '0123 456 789', account_holder: 'thợ một' } });
     status(bank, 200);
@@ -395,31 +409,35 @@ describe('Luồng đơn đầy đủ', () => {
     status(await api('POST', '/api/worker/wallet/withdrawals', { token: w1.token, body: { amount: 30000 } }), 400); // dưới tối thiểu
     const wd = await api('POST', '/api/worker/wallet/withdrawals', { token: w1.token, body: { amount: 200000 } });
     status(wd, 201);
-    assert.equal(wd.body.status, 'pending');
-    const w2After = (await api('GET', '/api/worker/wallet', { token: w1.token })).body;
-    assert.deepEqual([w2After.balance, w2After.pending_withdrawal], [114500, 200000]);
-    assert.equal((await api('GET', '/api/worker/wallet/withdrawals', { token: w1.token })).body.items[0].status, 'pending');
-    let txs = (await api('GET', '/api/worker/wallet/transactions', { token: w1.token })).body;
-    assert.deepEqual(txs.items.map((t) => [t.type, t.withdrawal_status]), [['withdraw', 'pending'], ['earning', null]]);
-    status(await api('POST', `/api/admin/withdrawals/${wd.body.id}/approve`, { cookie: ADMIN, body: {} }), 200);
-    txs = (await api('GET', '/api/worker/wallet/transactions', { token: w1.token })).body;
-    assert.equal(txs.items[0].withdrawal_status, 'completed');
+    assert.equal(wd.body.status, 'completed');
+    assert.match(wd.body.transaction_code, /^SANDBOX-WD-/);
+    assert.equal((await api('GET', '/api/worker/wallet', { token: w1.token })).body.balance, 114500);
+    // lịch sử ví 3 tab: Toàn bộ / Tiền vào / Tiền rút; dòng rút kèm mã giao dịch
+    const kinds = async (kind) => (await api('GET', `/api/worker/wallet/transactions?kind=${kind}`, { token: w1.token })).body.items.map((t) => t.type);
+    assert.deepEqual(await kinds('all'), ['withdraw', 'earning']);
+    assert.deepEqual(await kinds('in'), ['earning']);
+    assert.deepEqual(await kinds('out'), ['withdraw']);
+    status(await api('GET', '/api/worker/wallet/transactions?kind=abc', { token: w1.token }), 400);
+    const out = (await api('GET', '/api/worker/wallet/transactions?kind=out', { token: w1.token })).body.items[0];
+    assert.equal(out.transaction_code, wd.body.transaction_code);
+    // thông báo "Rút tiền thành công"
+    assert.ok((await api('GET', '/api/worker/notifications', { token: w1.token })).body.items.some((n) => n.title === 'Rút tiền thành công'));
+    // web admin chỉ xem lịch sử rút tiền, không còn duyệt / từ chối
+    const list = (await api('GET', '/api/admin/withdrawals', { cookie: ADMIN })).body;
+    assert.deepEqual([list.total, list.items[0].status], [1, 'completed']);
+    status(await api('POST', `/api/admin/withdrawals/${wd.body.id}/approve`, { cookie: ADMIN, body: {} }), 404);
+    status(await api('GET', '/api/worker/wallet/withdrawals', { token: w1.token }), 404);
     // đã trả xong thì đặt đơn mới được
     status(await api('POST', '/api/customer/orders', { token: cus.token, body: { service_id: C.SVC, address_id: cus.addressId } }), 201);
   });
 
-  test('admin từ chối lệnh rút -> tiền hoàn lại ví', async () => {
+  test('2 lệnh rút cùng lúc không vượt số dư', async () => {
     const w = await h.registerWorker();
     await api('PUT', '/api/worker/bank-account', { token: w.token, body: { bank_name: 'ACB', account_number: '123456789', account_holder: 'Nguyen Van A' } });
     await sql('UPDATE workers SET wallet_balance = 400000 WHERE user_id = $1', [w.id]); // như đã nhận tiền 1 đơn
-    const r = await api('POST', '/api/worker/wallet/withdrawals', { token: w.token, body: { amount: 150000 } });
-    assert.equal((await api('GET', '/api/admin/withdrawals?status=pending', { cookie: ADMIN })).body.total, 1);
-    status(await api('POST', `/api/admin/withdrawals/${r.body.id}/reject`, { cookie: ADMIN, body: {} }), 400); // cần lý do
-    status(await api('POST', `/api/admin/withdrawals/${r.body.id}/reject`, { cookie: ADMIN, body: { note: 'Sai tên chủ tài khoản' } }), 200);
-    status(await api('POST', `/api/admin/withdrawals/${r.body.id}/approve`, { cookie: ADMIN, body: {} }), 400); // đã xử lý
-    assert.equal((await api('GET', '/api/worker/wallet', { token: w.token })).body.balance, 400000);
-    const txs = (await api('GET', '/api/worker/wallet/transactions', { token: w.token })).body;
-    assert.deepEqual(txs.items.map((t) => [t.type, t.withdrawal_status]), [['refund', null], ['withdraw', 'rejected']]);
+    const both = await Promise.all([1, 2].map(() => api('POST', '/api/worker/wallet/withdrawals', { token: w.token, body: { amount: 300000 } })));
+    assert.deepEqual(both.map((r) => r.status).sort(), [201, 400]);
+    assert.equal((await api('GET', '/api/worker/wallet', { token: w.token })).body.balance, 100000);
   });
 });
 

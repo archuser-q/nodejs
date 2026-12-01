@@ -99,7 +99,7 @@ docker compose down -v         # xoá dữ liệu; bật lại thì có dữ li�
 ### Web quản trị
 
 - [x] Duyệt hồ sơ thợ theo từng ảnh, xếp theo `submitted_at`, lý do từ chối theo từng ảnh.
-- [x] Duyệt rút tiền (`/api/admin/withdrawals`); mọi lệnh rút chờ admin duyệt.
+- [x] Rút tiền thành công ngay (giả lập chuyển khoản, không cần admin duyệt); web admin xem lịch sử ở `/api/admin/withdrawals`.
 - [x] Bản đồ giám sát, chuông việc cần xử lý, chi tiết đơn (ảnh trước / sau, lịch sử lời mời).
 - [x] Không có trang Ghép cặp (thông số cố định trong code).
 

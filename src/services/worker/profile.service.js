@@ -1,3 +1,14 @@
+/*
+TÓM TẮT FILE profile.service.js (backend, nghiệp vụ hồ sơ thợ). Các hàm chính, theo màn hình:
+- Hoàn thiện hồ sơ / mọi màn cần hồ sơ: me (đọc hồ sơ đầy đủ), submitVerification (nộp hồ sơ cho admin)
+- Thông tin cá nhân: updateProfile (lưu họ tên, SĐT, ảnh, kinh nghiệm, giới thiệu)
+- Nhóm dịch vụ: setSkills (lưu nhóm đã chọn), catalogServices (danh sách dịch vụ của từng nhóm)
+- Giấy tờ xác minh: addDocument (lưu ảnh), deleteDocument (xoá ảnh)
+- Ví: setBank (lưu tài khoản ngân hàng)
+- Trang chủ: home (gom dữ liệu), setAvailability (bật/tắt nhận đơn), updateLocation (lưu vị trí)
+Các hàm nhỏ phía trên (getWorker, skillsOf, documentsOf, onboardingOf...) là phần dùng chung, mỗi hàm có ghi "Dùng ở".
+Mỗi hàm chính có 4 dòng: HÀM ... (làm gì) / CHẠY KHI / DÙNG Ở / CSDL (đọc, thêm, sửa, xoá bảng nào, cột nào).
+*/
 /**
  * App thợ: hồ sơ, nhóm dịch vụ, giấy tờ xác minh, tài khoản ngân hàng, bật/tắt nhận đơn, vị trí, trang chủ.  [B]
  *
@@ -20,17 +31,19 @@ import { getBank, incomeBetween } from './finance.service.js';
 import { BUSY_SQL, OPEN_JOB_STATUSES, availabilityOf } from './state.js';
 import { DAY, vnDayStart } from './time.js';
 
-export const REQUIRED_DOCS = ['id_card_front', 'id_card_back', 'portrait'];
-export const DOC_TYPES = [...REQUIRED_DOCS, 'certificate'];
+export const REQUIRED_DOCS = ['id_card_front', 'id_card_back', 'portrait']; //3 loại ảnh bắt buộc: CCCD mặt trước, CCCD mặt sau, ảnh chân dung
+export const DOC_TYPES = [...REQUIRED_DOCS, 'certificate']; //mọi loại giấy tờ = 3 loại bắt buộc + chứng chỉ (không bắt buộc)
+//tên tiếng Việt của từng loại giấy tờ (để hiện trong câu thông báo)
 export const DOC_LABEL = {
   id_card_front: 'CCCD mặt trước',
   id_card_back: 'CCCD mặt sau',
   portrait: 'Ảnh chân dung',
   certificate: 'Chứng chỉ / giấy tờ khác',
 };
-const MAX_CERTIFICATES = 5;
-const DOC_FIELDS = 'id, doc_type, file_url, status, reject_reason, created_at, reviewed_at';
+const MAX_CERTIFICATES = 5; //tối đa 5 ảnh chứng chỉ
+const DOC_FIELDS = 'id, doc_type, file_url, status, reject_reason, created_at, reviewed_at'; //các cột của bảng worker_documents gửi về app
 
+//các cột của bảng workers gửi về app (kèm vài con số tính thêm: đang bận không, số lời mời đã nhận / bỏ lỡ / huỷ trong 30 ngày)
 // "Bận", tỷ lệ nhận đơn, tỷ lệ huỷ không lưu thành cột: tính từ orders / order_offers (lời mời 30 ngày gần nhất)
 const WORKER_FIELDS = `w.user_id, w.bio, w.experience_years, w.verification_status, w.verification_note, w.submitted_at,
   w.is_online, ${BUSY_SQL} AS is_busy, w.rating_avg, w.rating_count, w.total_jobs, w.wallet_balance, w.location_updated_at,
@@ -44,6 +57,8 @@ const WORKER_FIELDS = `w.user_id, w.bio, w.experience_years, w.verification_stat
 
 // ── Dùng chung ──────────────────────────────────────────────────────────────
 
+//ĐỌC DÒNG CỦA THỢ TRONG BẢNG workers. Dùng ở: hầu hết các hàm trong file này (me, updateProfile, setSkills, addDocument...)
+// CSDL: ĐỌC workers (+ đếm order_offers 30 ngày). Nếu thợ chưa có dòng workers (tài khoản tạo từ admin/script) thì THÊM bù 1 dòng mặc định
 export async function getWorker(db, userId, forUpdate = false) {
   const load = () => sql(db, `SELECT ${WORKER_FIELDS} FROM workers w WHERE w.user_id = $1 ${forUpdate ? 'FOR UPDATE' : ''}`, [userId]);
   let { rows } = await load();
@@ -55,29 +70,40 @@ export async function getWorker(db, userId, forUpdate = false) {
   return rows[0];
 }
 
+//số sao trung bình; chưa có đánh giá nào thì null. Dùng ở: profileOut, home. Không đụng CSDL
 const ratingOf = (w) => (w.rating_count > 0 ? Number(w.rating_avg) : null);
 
+//vị trí của thợ (vĩ độ, kinh độ, lúc cập nhật); chưa có thì null. Dùng ở: profileOut, home. Không đụng CSDL
 const locationOf = (w) =>
   w.latitude === null || w.latitude === undefined
     ? null
     : { latitude: w.latitude, longitude: w.longitude, updated_at: w.location_updated_at };
 
+//vị trí còn mới không (cập nhật trong vòng LOCATION_MAX_AGE_MINUTES phút). Dùng ở: setAvailability (bật nhận đơn phải có vị trí mới), home. Không đụng CSDL
 export const isLocationFresh = (w) =>
   !!w.location_updated_at && w.latitude !== null && Date.now() - new Date(w.location_updated_at).getTime() <= LOCATION_MAX_AGE_MINUTES * 60_000;
 
+//ĐỌC CÁC NHÓM DỊCH VỤ THỢ ĐÃ CHỌN (kèm tên nhóm). Dùng ở: me, setSkills, submitVerification, setAvailability, home
+// CSDL: ĐỌC worker_skills + service_categories (+ đếm services của mỗi nhóm)
+// Chỉ lấy nhóm admin còn BẬT và còn ít nhất 1 dịch vụ đang bật (khớp các nhóm hiện ở màn Nhóm dịch vụ).
+// Nhóm admin đã tắt thì coi như thợ không nhận nữa: không hiện, không gửi lên khi Lưu, lưu xong tự bị xoá khỏi worker_skills
 async function skillsOf(db, workerId) {
   const { rows } = await sql(
     db,
     `SELECT ws.category_id, c.name AS category_name,
             (SELECT COUNT(*) FROM services s WHERE s.category_id = c.id AND s.is_active)::int AS service_count
      FROM worker_skills ws JOIN service_categories c ON c.id = ws.category_id
-     WHERE ws.worker_id = $1 ORDER BY c.sort_order, c.name`,
+     WHERE ws.worker_id = $1 AND c.is_active
+       AND EXISTS (SELECT 1 FROM services s WHERE s.category_id = c.id AND s.is_active)
+     ORDER BY c.sort_order, c.name`,
     [workerId],
   );
   return rows;
 }
 
 /** Giấy tờ của thợ, mới -> cũ */
+//ĐỌC CÁC ẢNH GIẤY TỜ CỦA THỢ. Dùng ở: me, submitVerification
+// CSDL: ĐỌC worker_documents
 async function documentsOf(db, workerId) {
   const { rows } = await sql(db, `SELECT ${DOC_FIELDS} FROM worker_documents WHERE worker_id = $1 ORDER BY created_at DESC, id DESC`, [
     workerId,
@@ -85,6 +111,7 @@ async function documentsOf(db, workerId) {
   return rows;
 }
 
+//TÍNH HỒ SƠ ĐỦ HAY THIẾU (chính là `ob` ở màn Hoàn thiện hồ sơ). Dùng ở: me, submitVerification. Không đụng CSDL (chỉ tính từ dữ liệu đã đọc)
 function onboardingOf(user, w, skillsCount, docs) {
   const latest = {};
   const usable = new Set();
@@ -93,10 +120,10 @@ function onboardingOf(user, w, skillsCount, docs) {
     latest[d.doc_type] ??= d;
     if (d.status === 'pending' || d.status === 'approved') usable.add(d.doc_type);
   }
-  const missing = [];
-  if (!user.phone) missing.push('Thêm số điện thoại liên hệ');
-  if (!skillsCount) missing.push('Chọn ít nhất 1 nhóm dịch vụ nhận làm');
-  for (const t of REQUIRED_DOCS) {
+  const missing = []; //danh sách "Còn thiếu"
+  if (!user.phone) missing.push('Thêm số điện thoại liên hệ'); //chưa có SĐT
+  if (!skillsCount) missing.push('Chọn ít nhất 1 nhóm dịch vụ nhận làm'); //chưa chọn nhóm dịch vụ
+  for (const t of REQUIRED_DOCS) { //thiếu ảnh bắt buộc nào thì thêm dòng "Tải lên ..." (bị từ chối thì "Tải lại ...")
     if (usable.has(t)) continue;
     const label = DOC_LABEL[t].startsWith('CCCD') ? DOC_LABEL[t] : DOC_LABEL[t][0].toLowerCase() + DOC_LABEL[t].slice(1);
     missing.push(`${latest[t]?.status === 'rejected' ? 'Tải lại' : 'Tải lên'} ${label}`);
@@ -118,6 +145,7 @@ function onboardingOf(user, w, skillsCount, docs) {
     documents: Object.fromEntries(DOC_TYPES.map((t) => [t, latest[t]?.status ?? null])),
     reject_reasons: reasons,
     missing,
+    //gửi được khi: không còn thiếu gì + chưa được duyệt + (chưa gửi lần nào hoặc đã bị từ chối)
     can_submit: !missing.length && w.verification_status !== 'approved' && (!w.submitted_at || w.verification_status === 'rejected'),
   };
 }
@@ -126,6 +154,7 @@ function onboardingOf(user, w, skillsCount, docs) {
  * Trạng thái hồ sơ xác minh theo góc nhìn của thợ:
  *  approved · pending (đã gửi, chờ admin) · rejected (bị từ chối, sửa rồi gửi lại) · not_submitted (chưa gửi)
  */
+//Dùng ở: profileOut (gửi về app thành review_state), blockersOf, deleteDocument, home. Không đụng CSDL
 export const reviewStateOf = (w) =>
   w.verification_status === 'approved'
     ? 'approved'
@@ -136,6 +165,7 @@ export const reviewStateOf = (w) =>
         : 'not_submitted';
 
 /** Lý do thợ chưa thể bật nhận đơn (rỗng = được bật). Câu đầu tiên là câu app hiển thị khi bấm bật nhận đơn. */
+//Dùng ở: setAvailability (bấm bật nhận đơn), home (thẻ nhắc ở Trang chủ). Không đụng CSDL
 function blockersOf(user, w, skillsCount) {
   const out = [];
   const state = reviewStateOf(w);
@@ -149,6 +179,7 @@ function blockersOf(user, w, skillsCount) {
   return out;
 }
 
+//GOM THÔNG TIN THỢ thành phần `profile` gửi về app (me.data.profile). Dùng ở: me. Không đụng CSDL
 const profileOut = (w) => ({
   bio: w.bio,
   experience_years: w.experience_years,
@@ -169,19 +200,23 @@ const profileOut = (w) => ({
 
 // ── Hồ sơ ───────────────────────────────────────────────────────────────────
 
+// ===== HÀM me: đọc HỒ SƠ ĐẦY ĐỦ của thợ, gom thành 1 gói gửi về app =====
+// CHẠY KHI: app gọi GET /api/worker/me (useWorkerMe: mở màn Hoàn thiện hồ sơ, Thông tin cá nhân, Tài khoản...)
+// DÙNG Ở: hàm me trong account.controller.js; cuối hàm updateProfile, submitVerification (lưu xong trả luôn hồ sơ mới)
+// CSDL: chỉ ĐỌC. users (id, email, phone, full_name, avatar_url, role, status) · workers (dòng của thợ, gồm cả bank_*) · worker_skills + service_categories · worker_documents
 export async function me(userId) {
-  const { rows: u } = await q(`SELECT ${USER_FIELDS} FROM users WHERE id = $1`, [userId]);
+  const { rows: u } = await q(`SELECT ${USER_FIELDS} FROM users WHERE id = $1`, [userId]); //đọc dòng của thợ trong bảng users
   const user = u[0];
-  const w = await getWorker(pool, userId);
-  const [skills, docs, bank] = await Promise.all([skillsOf(pool, userId), documentsOf(pool, userId), getBank(pool, userId)]);
-  return {
-    user,
-    profile: profileOut(w),
-    skills,
-    documents: docs,
+  const w = await getWorker(pool, userId); //đọc dòng của thợ trong bảng workers
+  const [skills, docs, bank] = await Promise.all([skillsOf(pool, userId), documentsOf(pool, userId), getBank(pool, userId)]); //đọc cùng lúc: nhóm dịch vụ, ảnh giấy tờ, tài khoản ngân hàng
+  return { //gói hồ sơ gửi về app (= me.data bên app)
+    user, //-> me.data.user
+    profile: profileOut(w), //-> me.data.profile (trạng thái duyệt, kinh nghiệm, số sao...)
+    skills, //-> me.data.skills
+    documents: docs, //-> me.data.documents
     bank_account: bank,
-    onboarding: onboardingOf(user, w, skills.length, docs),
-    settings: {
+    onboarding: onboardingOf(user, w, skills.length, docs), //-> me.data.onboarding = ob ở màn Hoàn thiện hồ sơ
+    settings: { //vài con số quy tắc để app hiện
       commission_rate: settings.commissionRate,
       min_withdrawal: settings.minWithdrawal,
       location_max_age_minutes: LOCATION_MAX_AGE_MINUTES,
@@ -189,13 +224,28 @@ export async function me(userId) {
   };
 }
 
+// ===== HÀM updateProfile: LƯU THÔNG TIN CÁ NHÂN =====
+// CHẠY KHI: bấm "Lưu thông tin" ở màn Thông tin cá nhân (app gọi PATCH /api/worker/profile)
+// DÙNG Ở: hàm updateProfile trong account.controller.js
+// CSDL:
+//   - Trước khi lưu: ĐỌC bảng users, tìm xem số điện thoại mới có đang thuộc tài khoản khác không (có thì báo lỗi, không lưu gì)
+//   - Lưu: SỬA bảng users (full_name, phone, avatar_url, updated_at) và SỬA bảng workers (bio, experience_years, updated_at)
 export async function updateProfile(userId, f) {
-  if (f.phone !== undefined) {
+  // BƯỚC 1. Trước khi lưu, kiểm tra số điện thoại có bị trùng không
+  if (f.phone !== undefined) { 
     const { rows } = await q('SELECT 1 FROM users WHERE phone = $1 AND id <> $2', [f.phone, userId]);
     if (rows.length) throw new AppError(409, 'Số điện thoại đã được dùng cho tài khoản khác');
   }
-  await transaction(async (db) => {
-    await sql(
+  // BƯỚC 2. Lưu: sửa 2 bảng users và workers.
+  // Đặt trong transaction để 2 bảng được sửa cùng lúc: lỗi giữa chừng thì không bảng nào bị sửa.
+  await transaction(async (db) => { 
+    // 2a. Sửa bảng users (thông tin chung của tài khoản), chỉ sửa dòng của thợ này (WHERE id = $1):
+    //   full_name  = COALESCE($2, full_name): có gửi họ tên mới thì dùng tên mới, không gửi thì giữ tên cũ
+    //   phone      = COALESCE($3, phone): có gửi số điện thoại mới thì dùng số mới, không gửi thì giữ số cũ
+    //   avatar_url = CASE WHEN $4 THEN $5 ELSE avatar_url: có gửi ảnh thì đặt theo ảnh gửi (gửi trống = bỏ ảnh), không gửi thì giữ ảnh cũ
+    //   updated_at = NOW(): ghi lại giờ sửa
+    //   (COALESCE = lấy giá trị đầu tiên không trống. Ảnh dùng CASE vì "gửi trống" có thể là thợ cố ý bỏ ảnh, COALESCE sẽ bỏ qua giá trị trống đó)
+    await sql( 
       db,
       `UPDATE users SET
          full_name = COALESCE($2, full_name),
@@ -203,36 +253,54 @@ export async function updateProfile(userId, f) {
          avatar_url = CASE WHEN $4::boolean THEN $5 ELSE avatar_url END,
          updated_at = NOW()
        WHERE id = $1`,
-      [userId, f.full_name ?? null, f.phone ?? null, f.avatar_url !== undefined, f.avatar_url ?? null],
+      [userId, f.full_name ?? null, f.phone ?? null, f.avatar_url !== undefined, f.avatar_url ?? null], //giá trị điền vào: $1 = id thợ, $2 = họ tên, $3 = số điện thoại, $4 = có gửi ảnh không (đúng/sai), $5 = ảnh
     );
-    await getWorker(db, userId);
-    await sql(
+    await getWorker(db, userId); //đảm bảo thợ có dòng trong bảng workers trước khi sửa (thiếu thì thêm bù), đọc lướt
+    // 2b. Sửa bảng workers (thông tin riêng của thợ), chỉ sửa dòng của thợ này (WHERE user_id = $1):
+    //   bio              = CASE WHEN $2 THEN $3 ELSE bio: có gửi giới thiệu thì đặt theo cái gửi (gửi trống = xoá giới thiệu), không gửi thì giữ cũ
+    //   experience_years = COALESCE($4, experience_years): có gửi số năm kinh nghiệm thì dùng số mới, không gửi thì giữ số cũ
+    //   updated_at       = NOW(): ghi lại giờ sửa
+    await sql( 
       db,
       `UPDATE workers SET
          bio = CASE WHEN $2::boolean THEN $3 ELSE bio END,
          experience_years = COALESCE($4, experience_years),
          updated_at = NOW()
        WHERE user_id = $1`,
-      [userId, f.bio !== undefined, f.bio ?? null, f.experience_years ?? null],
+      [userId, f.bio !== undefined, f.bio ?? null, f.experience_years ?? null], //giá trị điền vào: $1 = id thợ, $2 = có gửi giới thiệu không (đúng/sai), $3 = giới thiệu, $4 = số năm kinh nghiệm
     );
   });
-  return me(userId);
+  // BƯỚC 3. Sau khi lưu: đọc lại hồ sơ mới (gọi hàm me ở trên) rồi trả về controller -> controller gửi về app, app cập nhật màn
+  return me(userId); 
 }
 
 /** Chọn nhóm dịch vụ nhận làm: hệ thống chỉ mời thợ những đơn thuộc các nhóm này */
+// ===== HÀM setSkills: LƯU CÁC NHÓM DỊCH VỤ THỢ NHẬN LÀM =====
+// CHẠY KHI: bấm "Lưu" ở màn Nhóm dịch vụ (app gọi PUT /api/worker/skills)
+// DÙNG Ở: hàm setSkills trong account.controller.js
+// CSDL:
+//   - Trước khi lưu: ĐỌC bảng service_categories, kiểm tra các nhóm gửi lên có tồn tại và đang hoạt động không (có nhóm sai thì báo lỗi, không lưu gì)
+//   - Lưu: XOÁ toàn bộ dòng cũ của thợ trong bảng worker_skills, rồi THÊM mỗi nhóm vừa chọn một dòng (worker_id, category_id)
+//   - Sau khi lưu: ĐỌC lại bảng worker_skills (kèm tên nhóm ở service_categories) để trả danh sách nhóm đã lưu về app
 export async function setSkills(userId, categoryIds) {
-  const ids = [...new Set(categoryIds)];
-  const { rows } = await q('SELECT id FROM service_categories WHERE id = ANY($1::int[]) AND is_active', [ids]);
+  const ids = [...new Set(categoryIds)]; //bỏ nhóm bị trùng
+  const { rows } = await q('SELECT id FROM service_categories WHERE id = ANY($1::int[]) AND is_active', [ids]); //1. kiểm tra các nhóm có tồn tại và đang hoạt động
+  //gửi lên 2 nhóm mà CSDL chỉ tìm thấy 1 nhóm hợp lệ -> có nhóm sai -> báo lỗi, dừng
   if (rows.length !== ids.length) throw new AppError(400, 'Có nhóm dịch vụ không tồn tại hoặc đã ngừng');
+  //transaction: xoá và thêm đi cùng nhau, thêm bị lỗi thì việc xoá cũng được huỷ (thợ không bị mất hết nhóm)
   await transaction(async (db) => {
-    await getWorker(db, userId);
-    await sql(db, 'DELETE FROM worker_skills WHERE worker_id = $1', [userId]);
-    await sql(db, 'INSERT INTO worker_skills (worker_id, category_id) SELECT $1, unnest($2::int[])', [userId, ids]);
+    await getWorker(db, userId); //ĐỌC bảng workers, chắc chắn thợ đã có hồ sơ
+    await sql(db, 'DELETE FROM worker_skills WHERE worker_id = $1', [userId]); //2. xoá hết nhóm cũ
+    await sql(db, 'INSERT INTO worker_skills (worker_id, category_id) SELECT $1, unnest($2::int[])', [userId, ids]); //3. thêm lại các nhóm vừa chọn
   });
-  return skillsOf(pool, userId);
+  return skillsOf(pool, userId); //đọc lại danh sách nhóm đã lưu, trả về controller
 }
 
 /** Dịch vụ cụ thể của từng nhóm (màn Nhóm dịch vụ của app thợ) */
+// ===== HÀM catalogServices: DANH SÁCH DỊCH VỤ CỤ THỂ CỦA TỪNG NHÓM (để thợ xem nhóm đó gồm những việc gì) =====
+// CHẠY KHI: mở màn Nhóm dịch vụ (app gọi GET /api/worker/catalog/services)
+// DÙNG Ở: hàm services trong account.controller.js
+// CSDL: chỉ ĐỌC services + service_categories
 export async function catalogServices() {
   const { rows } = await q(
     `SELECT s.id, s.category_id, c.name AS category_name, s.name, s.description, s.base_price, s.unit
@@ -250,19 +318,23 @@ export async function catalogServices() {
  *  - Ảnh bắt buộc, hồ sơ đã duyệt: thêm 1 ảnh mới chờ duyệt bên cạnh ảnh đang dùng (đã có ảnh mới thì thay ảnh mới).
  *  - Chứng chỉ: thêm 1 ảnh (tối đa 5, không tính ảnh bị từ chối).
  */
+// ===== HÀM addDocument: LƯU 1 ẢNH GIẤY TỜ (ảnh đã được tải lên máy chủ trước đó) =====
+// CHẠY KHI: chụp/chọn ảnh xong ở màn Giấy tờ xác minh (app gọi POST /api/worker/documents)
+// DÙNG Ở: hàm addDocument trong account.controller.js
+// CSDL: ĐỌC workers · (chứng chỉ) ĐỌC worker_documents để đếm · (ảnh bắt buộc đã có) SỬA worker_documents: file_url, status='pending', reject_reason, reviewed_by, reviewed_at, created_at · (chưa có) THÊM worker_documents (worker_id, doc_type, file_url) · (hồ sơ đã duyệt) THÊM notifications cho admin
 export async function addDocument(userId, docType, fileUrl) {
   return transaction(async (db, after) => {
     const w = await getWorker(db, userId, true);
-    const approved = w.verification_status === 'approved';
+    const approved = w.verification_status === 'approved'; //hồ sơ đã được duyệt chưa
     let doc = null;
-    if (docType === 'certificate') {
+    if (docType === 'certificate') { //CHỨNG CHỈ: chỉ kiểm tra chưa quá 5 ảnh, rồi thêm mới ở dưới
       const { rows } = await sql(
         db,
         "SELECT COUNT(*)::int AS n FROM worker_documents WHERE worker_id = $1 AND doc_type = 'certificate' AND status <> 'rejected'",
         [userId],
       );
       if (rows[0].n >= MAX_CERTIFICATES) throw new AppError(400, `Tối đa ${MAX_CERTIFICATES} ảnh chứng chỉ`);
-    } else {
+    } else { //ẢNH BẮT BUỘC: đã có ảnh loại này thì THAY (sửa dòng cũ), chờ duyệt lại
       // Ảnh sẽ bị thay: chưa duyệt -> ảnh hiện có của loại đó; đã duyệt -> ảnh mới chưa được duyệt (nếu có)
       const { rows } = await sql(
         db,
@@ -275,7 +347,7 @@ export async function addDocument(userId, docType, fileUrl) {
       );
       doc = rows[0] ?? null;
     }
-    if (!doc) {
+    if (!doc) { //chưa có ảnh nào để thay (hoặc là chứng chỉ) -> THÊM dòng mới
       const { rows } = await sql(
         db,
         `INSERT INTO worker_documents (worker_id, doc_type, file_url) VALUES ($1, $2, $3) RETURNING ${DOC_FIELDS}`,
@@ -283,7 +355,7 @@ export async function addDocument(userId, docType, fileUrl) {
       );
       doc = rows[0];
     }
-    if (approved) {
+    if (approved) { //hồ sơ đã duyệt mà gửi ảnh mới -> báo admin duyệt ảnh mới
       // Thợ đang hoạt động gửi ảnh mới: báo admin duyệt (thợ vẫn nhận đơn bình thường)
       const { rows: u } = await sql(db, 'SELECT full_name FROM users WHERE id = $1', [userId]);
       after(() => notifyAdmins('Thợ cập nhật giấy tờ', `${u[0].full_name} vừa gửi ảnh mới: ${DOC_LABEL[docType]}`, userId));
@@ -292,17 +364,21 @@ export async function addDocument(userId, docType, fileUrl) {
   });
 }
 
+// ===== HÀM deleteDocument: XOÁ 1 ẢNH GIẤY TỜ =====
+// CHẠY KHI: bấm xoá ảnh ở màn Giấy tờ xác minh (app gọi DELETE /api/worker/documents/:id)
+// DÙNG Ở: hàm deleteDocument trong account.controller.js
+// CSDL: ĐỌC workers, worker_documents · XOÁ 1 dòng worker_documents · (đang chờ duyệt mà xoá ảnh bắt buộc) SỬA workers.submitted_at = NULL (phải gửi lại hồ sơ)
 export async function deleteDocument(userId, docId) {
   await transaction(async (db) => {
     const w = await getWorker(db, userId, true);
     const { rows } = await sql(db, 'SELECT doc_type, status FROM worker_documents WHERE id = $1 AND worker_id = $2', [docId, userId]);
     const doc = rows[0];
-    if (!doc) throw new AppError(404, 'Không tìm thấy giấy tờ');
+    if (!doc) throw new AppError(404, 'Không tìm thấy giấy tờ'); //ảnh không phải của thợ này -> báo lỗi
     const required = REQUIRED_DOCS.includes(doc.doc_type);
-    if (w.verification_status === 'approved' && required && doc.status === 'approved') {
+    if (w.verification_status === 'approved' && required && doc.status === 'approved') { //đã duyệt: ảnh bắt buộc đang dùng thì chỉ được thay, không được xoá
       throw new AppError(400, `${DOC_LABEL[doc.doc_type]} đang dùng cho hồ sơ đã duyệt nên chỉ thay được, không xoá được`);
     }
-    await sql(db, 'DELETE FROM worker_documents WHERE id = $1', [docId]);
+    await sql(db, 'DELETE FROM worker_documents WHERE id = $1', [docId]); //xoá ảnh
     // Hồ sơ đang chờ duyệt mà bỏ 1 ảnh bắt buộc: hồ sơ không còn đủ -> phải gửi lại
     if (required && reviewStateOf(w) === 'pending') {
       await sql(db, 'UPDATE workers SET submitted_at = NULL, updated_at = NOW() WHERE user_id = $1', [userId]);
@@ -310,32 +386,43 @@ export async function deleteDocument(userId, docId) {
   });
 }
 
+//GỬI THÔNG BÁO CHO MỌI ADMIN. Dùng ở: addDocument, submitVerification
+// CSDL: ĐỌC users (các tài khoản admin) · THÊM notifications (mỗi admin 1 dòng)
 async function notifyAdmins(title, body, workerId) {
   const { rows } = await q("SELECT id FROM users WHERE role = 'admin' AND status = 'active'");
   for (const a of rows) await notify(a.id, { title, body, type: 'worker_verification', data: { worker_id: workerId } });
 }
 
+// ===== HÀM submitVerification: NỘP HỒ SƠ CHO ADMIN DUYỆT =====
+// CHẠY KHI: bấm "Gửi hồ sơ xét duyệt" ở màn Hoàn thiện hồ sơ (app gọi POST /api/worker/verification/submit)
+// DÙNG Ở: hàm submitVerification trong account.controller.js
+// CSDL: ĐỌC workers, users, worker_skills, worker_documents · SỬA workers: submitted_at = giờ hiện tại, verification_status = 'pending' · THÊM notifications cho admin
 export async function submitVerification(userId) {
   await transaction(async (db, after) => {
     const w = await getWorker(db, userId, true);
     const { rows: u } = await sql(db, `SELECT ${USER_FIELDS} FROM users WHERE id = $1`, [userId]);
     const skills = await skillsOf(db, userId);
-    const status = onboardingOf(u[0], w, skills.length, await documentsOf(db, userId));
-    if (w.verification_status === 'approved') throw new AppError(400, 'Hồ sơ đã được duyệt');
+    const status = onboardingOf(u[0], w, skills.length, await documentsOf(db, userId)); //1. tính lại hồ sơ đủ hay thiếu (không tin app)
+    if (w.verification_status === 'approved') throw new AppError(400, 'Hồ sơ đã được duyệt'); //2. đã duyệt / còn thiếu / đã gửi rồi -> báo lỗi
     if (status.missing.length) throw new AppError(400, `Hồ sơ còn thiếu: ${status.missing.join('; ')}`);
     if (!status.can_submit) throw new AppError(400, 'Hồ sơ đã được gửi, vui lòng chờ duyệt');
-    await sql(
+    await sql( //3. ghi nhận đã nộp: giờ nộp + trạng thái chờ duyệt
       db,
       "UPDATE workers SET submitted_at = NOW(), verification_status = 'pending', updated_at = NOW() WHERE user_id = $1",
       [userId],
     );
+    //4. lưu xong thì báo cho admin
     after(() => notifyAdmins('Hồ sơ thợ chờ duyệt', `${u[0].full_name} vừa gửi hồ sơ xác minh`, userId));
   });
-  return me(userId);
+  return me(userId); //5. trả hồ sơ mới về (app đổi sang "đang xét duyệt")
 }
 
 // ── Tài khoản ngân hàng ─────────────────────────────────────────────────────
 
+// ===== HÀM setBank: LƯU TÀI KHOẢN NGÂN HÀNG NHẬN TIỀN RÚT =====
+// CHẠY KHI: bấm Lưu ở màn tài khoản ngân hàng trong Ví (app gọi PUT /api/worker/bank-account)
+// DÙNG Ở: hàm setBankAccount trong account.controller.js
+// CSDL: SỬA workers: bank_name, bank_account_number, bank_account_holder, bank_updated_at
 export async function setBank(userId, { bank_name, account_number, account_holder }) {
   await getWorker(pool, userId);
   await q(
@@ -350,6 +437,8 @@ export async function setBank(userId, { bank_name, account_number, account_holde
 // ── Bật/tắt nhận đơn, vị trí ────────────────────────────────────────────────
 
 /** Lưu vị trí mới nhất; trả về đơn thợ đang làm (nếu có) để đẩy vị trí cho khách của đơn đó theo dõi */
+//Dùng ở: updateLocation, setAvailability
+// CSDL: SỬA workers: current_location, location_updated_at · ĐỌC orders (đơn thợ đang làm, nếu có)
 async function applyLocation(db, userId, lat, lng) {
   await sql(
     db,
@@ -365,30 +454,40 @@ async function applyLocation(db, userId, lat, lng) {
   return rows[0] ?? null;
 }
 
+// ===== HÀM updateLocation: LƯU VỊ TRÍ MỚI CỦA THỢ =====
+// CHẠY KHI: app tự gửi vị trí định kỳ khi đang nhận đơn / đang làm đơn (hooks/useLocation.ts), hoặc thợ bấm cập nhật ở màn Vị trí (PATCH /api/worker/location)
+// DÙNG Ở: hàm updateLocation trong account.controller.js
+// CSDL: SỬA workers: current_location, location_updated_at (qua applyLocation)
 export async function updateLocation(userId, lat, lng) {
   const job = await transaction(async (db) => {
     await getWorker(db, userId);
     return applyLocation(db, userId, lat, lng);
   });
   const updatedAt = new Date();
+  //đang làm đơn thì gửi ngay vị trí cho khách của đơn đó (khách thấy thợ đang tới)
   if (job) emitToUser(job.customer_id, 'worker:location', { order_id: Number(job.id), lat, lng, updated_at: updatedAt });
   return { latitude: lat, longitude: lng, location_updated_at: updatedAt };
 }
 
+// ===== HÀM setAvailability: BẬT / TẮT NHẬN ĐƠN =====
+// CHẠY KHI: bấm công tắc Nhận đơn ở Trang chủ; khi đăng xuất thì app tự tắt (PATCH /api/worker/availability)
+// DÙNG Ở: hàm setAvailability trong account.controller.js
+// CSDL: (có gửi vị trí) SỬA workers: current_location, location_updated_at · Bật: ĐỌC users.phone, workers, worker_skills rồi SỬA workers.is_online = TRUE · Tắt: SỬA workers.is_online = FALSE + SỬA order_offers: lời mời đang chờ -> 'closed'
 export async function setAvailability(userId, online, coords) {
   return transaction(async (db, after) => {
     await getWorker(db, userId, true);
     let job = null;
     if (coords) job = await applyLocation(db, userId, coords.latitude, coords.longitude);
-    if (online) {
+    if (online) { //BẬT: kiểm tra đủ điều kiện trước
       const { rows: u } = await sql(db, 'SELECT phone FROM users WHERE id = $1', [userId]);
       const w = await getWorker(db, userId);
       const skills = await skillsOf(db, userId);
       const problems = blockersOf(u[0], w, skills.length);
-      if (problems.length) throw new AppError(400, problems[0]);
+      if (problems.length) throw new AppError(400, problems[0]); //chưa duyệt / thiếu SĐT / chưa chọn nhóm -> báo lỗi (hộp "Chưa thể nhận đơn")
+      //chưa có vị trí mới -> báo lỗi
       if (!isLocationFresh(w)) throw new AppError(400, 'Cần bật định vị để nhận đơn quanh bạn');
       await sql(db, 'UPDATE workers SET is_online = TRUE, updated_at = NOW() WHERE user_id = $1', [userId]);
-    } else {
+    } else { //TẮT: tắt nhận đơn + thu hồi lời mời đang chờ thợ
       await sql(db, 'UPDATE workers SET is_online = FALSE, updated_at = NOW() WHERE user_id = $1', [userId]);
       await closeWorkerOffers(db, after, userId);
     }
@@ -411,6 +510,8 @@ export async function setAvailability(userId, online, coords) {
  * hiện "Đang nhận đơn" với một thợ đã bị chặn (bộ ghép vốn đã bỏ qua thợ chưa duyệt).
  * Việc đang làm dở (nếu có) vẫn giữ để thợ làm nốt với khách.
  */
+// DÙNG Ở: worker.controller.js của web quản trị, khi admin từ chối hồ sơ thợ
+// CSDL: SỬA workers.is_online = FALSE · SỬA order_offers: lời mời đang chờ -> 'closed'
 export async function onVerificationRevoked(userId) {
   return transaction(async (db, after) => {
     await sql(db, 'UPDATE workers SET is_online = FALSE, updated_at = NOW() WHERE user_id = $1', [userId]);
@@ -420,6 +521,10 @@ export async function onVerificationRevoked(userId) {
 
 // ── Trang chủ ───────────────────────────────────────────────────────────────
 
+// ===== HÀM home: GOM DỮ LIỆU CHO TRANG CHỦ =====
+// CHẠY KHI: mở Trang chủ (app gọi GET /api/worker/home, tự hỏi lại định kỳ)
+// DÙNG Ở: hàm home trong account.controller.js
+// CSDL: chỉ ĐỌC. users · workers · worker_skills · orders (thu nhập hôm nay / 7 ngày, đơn đang làm) · notifications (đếm chưa đọc) · order_offers (lời mời đang chờ)
 export async function home(userId, { currentOffer, jobItems }) {
   const { rows: u } = await q(`SELECT ${USER_FIELDS} FROM users WHERE id = $1`, [userId]);
   const w = await getWorker(pool, userId);
@@ -437,9 +542,9 @@ export async function home(userId, { currentOffer, jobItems }) {
     currentOffer(userId),
   ]);
   const [active] = open.rows.length ? await jobItems(userId, [open.rows[0].id]) : [];
-  const problems = blockersOf(u[0], w, skills.length);
+  const problems = blockersOf(u[0], w, skills.length); //lý do chưa bật nhận đơn được (để Trang chủ hiện thẻ nhắc)
   const rating = ratingOf(w);
-  return {
+  return { //gói dữ liệu Trang chủ
     availability: availabilityOf(w),
     verification_status: w.verification_status,
     verification_note: w.verification_note,

@@ -39,8 +39,6 @@ export const getPending = async () => {
            (w.verification_status = 'pending' AND w.submitted_at IS NOT NULL)
            OR (w.verification_status = 'approved' AND EXISTS (
                  SELECT 1 FROM worker_documents d WHERE d.worker_id = w.user_id AND d.status = 'pending'))))::int AS workers_to_review,
-      (SELECT COUNT(*) FROM worker_withdrawals WHERE status = 'pending')::int AS withdrawals_pending,
-      (SELECT COALESCE(SUM(amount), 0) FROM worker_withdrawals WHERE status = 'pending')::float8 AS withdrawals_pending_amount,
       (SELECT COUNT(*) FROM complaints WHERE status IN ('open', 'processing'))::int AS complaints_open,
       (SELECT COUNT(*) FROM orders WHERE status = 'matching')::int AS orders_matching,
       (SELECT COUNT(*) FROM orders o WHERE o.status = 'matching'

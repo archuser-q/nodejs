@@ -2,14 +2,14 @@ import { query } from '../../config/db.js';
 
 /**
  * Tài chính cho web quản trị (chỉ đọc).
- *  - Ví thợ: mọi biến động trong worker_transactions (thu nhập, hoa hồng, nạp, rút, hoàn tiền, điều chỉnh).
+ *  - Ví thợ: mọi biến động trong worker_transactions (thu nhập đơn, rút tiền).
  *    Ghi ví do app thợ / settlePayment() của B lo; trang admin chỉ xem và đối soát.
- *  - Thanh toán của khách: bảng payments (tiền mặt / MoMo / VNPay) — khách không có ví, trả theo từng đơn.
+ *  - Thanh toán của khách: bảng payments (MoMo / VNPay) — khách không có ví, trả theo từng đơn.
  * Lọc ngày theo giờ Việt Nam.
  */
 const VN_DAY = (p) => `(${p}::date)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh'`;
 
-export const TXN_TYPES = ['earning', 'withdraw', 'refund'];
+export const TXN_TYPES = ['earning', 'withdraw'];
 
 const txnFilter = ({ workerId, type, from, to, search }) => {
   const params = [];

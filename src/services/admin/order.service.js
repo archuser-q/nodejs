@@ -55,6 +55,7 @@ export const getOrderDetail = async (id) => {
       `SELECT o.id, o.code, o.status, o.address_text, o.description, o.image_urls,
               o.created_at, o.accepted_at, o.started_at, o.completed_at,
               o.cancelled_at, o.cancel_reason, o.warranty_until,
+              o.safety_checked_at, -- [B] thợ xác nhận kiểm tra an toàn điện lúc bắt đầu sửa (app thợ)
               o.estimated_price::float8 AS estimated_price, o.extra_amount::float8 AS extra_amount,
               o.final_price::float8 AS final_price, o.commission_amount::float8 AS commission_amount,
               ST_Y(o.location::geometry) AS lat, ST_X(o.location::geometry) AS lng,

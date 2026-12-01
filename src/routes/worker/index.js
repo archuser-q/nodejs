@@ -19,15 +19,15 @@ router.post('/auth/reset-password', account.resetPassword);
 router.get('/catalog/categories', account.categories);
 router.get('/catalog/services', account.services);
 
-router.use(requireWorker);
+router.use(requireWorker); //QUAN TRỌNG: Mọi API nằm dưới dòng này trong file này đều yêu cầu phải có token hợp lệ của tài khoản thợ mới dùng được, còn mấy API nằm trên dòng này không cần token của thợ vẫn dùng được
 
 router.get('/auth/me', account.authMe);
 router.post('/auth/change-password', account.changePassword);
 
 // ── Hồ sơ & xác minh ────────────────────────────────────────────────────────
-router.get('/me', account.me);
-router.patch('/profile', account.updateProfile);
-router.put('/skills', account.setSkills);
+router.get('/me', account.me); //Yêu cầu GET tới /me thì giao cho hàm me trong account.controller.js (dùng cho lấy hồ sơ thợ, app/frontend gọi qua useWorkerMe)
+router.patch('/profile', account.updateProfile); //Yêu cầu PATCH tới /profile (sửa hồ sơ) thì giao cho hàm updateProfile trong account.controller.js
+router.put('/skills', account.setSkills); //PUT /api/worker/skills: lưu các nhóm dịch vụ thợ vừa tick (bấm "Lưu" ở màn Nhóm dịch vụ), chuyển cho hàm setSkills trong account.controller.js xử lý
 router.post('/documents', account.addDocument);
 router.delete('/documents/:id', account.deleteDocument);
 router.post('/verification/submit', account.submitVerification);
@@ -60,7 +60,6 @@ router.get('/earnings', finance.earnings);
 router.get('/wallet', finance.wallet);
 router.get('/wallet/transactions', finance.transactions);
 router.post('/wallet/withdrawals', finance.withdraw);
-router.get('/wallet/withdrawals', finance.withdrawals);
 
 // ── Đánh giá ────────────────────────────────────────────────────────────────
 router.get('/reviews', finance.reviews);

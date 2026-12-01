@@ -1,4 +1,4 @@
-/** App thợ: thu nhập, ví, rút/nạp tiền, đánh giá, hiệu suất.  [B] */
+/** App thợ: thu nhập, ví, rút tiền, đánh giá.  [B] */
 import * as finance from '../../services/worker/finance.service.js';
 import * as v from '../../utils/validate.js';
 
@@ -14,19 +14,16 @@ export const earnings = async (req, res) => {
 
 export const wallet = async (req, res) => res.json(await finance.wallet(req.user.id));
 
+//Lịch sử ví: ?kind=all (Toàn bộ) | in (Tiền vào) | out (Tiền rút)
 export const transactions = async (req, res) => {
+  const kind = v.oneOf(req.query.kind ?? 'all', ['all', 'in', 'out'], 'loại giao dịch');
   const p = v.paging(req.query, 30);
-  res.json({ ...(await finance.transactions(req.user.id, p)), page: p.page, pageSize: p.pageSize });
+  res.json({ ...(await finance.transactions(req.user.id, { kind, ...p })), page: p.page, pageSize: p.pageSize });
 };
 
 export const withdraw = async (req, res) => {
   const amount = v.int(req.body?.amount, 'số tiền', { min: 1, max: 100_000_000 });
   res.status(201).json(await finance.createWithdrawal(req.user.id, amount));
-};
-
-export const withdrawals = async (req, res) => {
-  const p = v.paging(req.query);
-  res.json({ ...(await finance.listWithdrawals(req.user.id, p)), page: p.page, pageSize: p.pageSize });
 };
 
 export const reviews = async (req, res) => {
