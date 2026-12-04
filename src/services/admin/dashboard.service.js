@@ -8,8 +8,7 @@ export const getOverview = async () => {
            AND completed_at >= date_trunc('month', NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh') AT TIME ZONE 'Asia/Ho_Chi_Minh')::float8 AS revenue_month,
       (SELECT COUNT(*) FROM orders
          WHERE created_at >= date_trunc('day', NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh') AT TIME ZONE 'Asia/Ho_Chi_Minh')::int AS orders_today,
-      (SELECT COUNT(*) FROM workers WHERE is_online AND verification_status = 'approved')::int AS workers_online,
-      (SELECT COUNT(*) FROM complaints WHERE status IN ('open', 'processing'))::int AS open_complaints
+      (SELECT COUNT(*) FROM workers WHERE is_online AND verification_status = 'approved')::int AS workers_online
   `);
 
   const recentQuery = query(`
@@ -34,12 +33,10 @@ export const getOverview = async () => {
 export const getPending = async () => {
   const { rows } = await query(`
     SELECT
-      (SELECT COUNT(*) FROM workers w JOIN users u ON u.id = w.user_id
-         WHERE u.status <> 'deleted' AND (
-           (w.verification_status = 'pending' AND w.submitted_at IS NOT NULL)
-           OR (w.verification_status = 'approved' AND EXISTS (
-                 SELECT 1 FROM worker_documents d WHERE d.worker_id = w.user_id AND d.status = 'pending'))))::int AS workers_to_review,
-      (SELECT COUNT(*) FROM complaints WHERE status IN ('open', 'processing'))::int AS complaints_open,
+      (SELECT COUNT(*) FROM workers w
+         WHERE (w.verification_status = 'pending' AND w.submitted_at IS NOT NULL)
+            OR (w.verification_status = 'approved' AND EXISTS (
+                  SELECT 1 FROM worker_documents d WHERE d.worker_id = w.user_id AND d.status = 'pending')))::int AS workers_to_review,
       (SELECT COUNT(*) FROM orders WHERE status = 'matching')::int AS orders_matching,
       (SELECT COUNT(*) FROM orders o WHERE o.status = 'matching'
          AND o.created_at < NOW() - INTERVAL '5 minutes')::int AS orders_waiting_long

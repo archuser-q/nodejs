@@ -122,7 +122,7 @@ export const deleteAddress = (customerId, id) =>
 
 export const listCategories = async () => {
   const { rows } = await query(
-    `SELECT c.id, c.name, c.icon_url, c.description, c.sort_order,
+    `SELECT c.id, c.name, c.description, c.sort_order,
             COUNT(s.id) FILTER (WHERE s.is_active)::int AS service_count
      FROM service_categories c
      LEFT JOIN services s ON s.category_id = c.id
@@ -136,7 +136,7 @@ export const listCategories = async () => {
 export const listServices = async ({ categoryId, search }) => {
   const { rows } = await query(
     `SELECT s.id, s.category_id, c.name AS category_name, s.name, s.description,
-            s.base_price::float8 AS base_price, s.unit, s.warranty_days
+            s.base_price::float8 AS base_price, s.unit
      FROM services s
      JOIN service_categories c ON c.id = s.category_id
      WHERE s.is_active AND c.is_active

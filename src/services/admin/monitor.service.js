@@ -1,4 +1,4 @@
-import { BUSY_SQL } from '../worker/state.js'; // [B]
+import { BUSY_SQL } from '../worker/state.js';
 import { query } from '../../config/db.js';
 
 // Đơn còn đang chạy (chưa hoàn thành / huỷ) để vẽ lên bản đồ tổng
@@ -6,7 +6,7 @@ const ACTIVE_STATUSES = ['pending', 'matching', 'accepted', 'on_the_way', 'arriv
 
 /**
  * Dữ liệu bản đồ giám sát của web quản trị (web gọi lại mỗi vài giây).
- *  - orders: đơn đang chạy, kèm thợ phụ trách và tình trạng hàng đợi ghép cặp
+ *  - orders: đơn đang chạy, kèm thợ phụ trách
  *  - workers: thợ đã duyệt có vị trí (đang bật nhận đơn, đang làm đơn, hoặc vừa cập nhật vị trí trong 2 giờ)
  * Vị trí thợ do app thợ gửi qua PATCH /api/worker/location.
  */
@@ -17,10 +17,7 @@ export const getMapData = async ({ locationMaxAgeMinutes = 10 } = {}) => {
               COALESCE(o.final_price, o.estimated_price)::float8 AS price,
               ST_Y(o.location::geometry) AS lat, ST_X(o.location::geometry) AS lng,
               s.name AS service_name, cat.name AS category_name,
-              c.full_name AS customer_name, o.worker_id, w.full_name AS worker_name,
-              (SELECT COUNT(*) FROM order_offers f WHERE f.order_id = o.id)::int AS dispatch_offers,
-              (SELECT COUNT(*) FROM order_offers f
-                 WHERE f.order_id = o.id AND f.status = 'offered' AND f.expires_at > NOW())::int AS live_offers
+              c.full_name AS customer_name, o.worker_id, w.full_name AS worker_name
        FROM orders o
        JOIN services s ON s.id = o.service_id
        JOIN service_categories cat ON cat.id = s.category_id

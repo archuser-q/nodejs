@@ -1,6 +1,5 @@
 import * as accountService from '../../services/customer/account.service.js';
 import * as auth from '../../services/customer/auth.service.js';
-import * as push from '../../services/shared/push.service.js';
 import { AppError } from '../../utils/AppError.js';
 import * as v from '../../utils/validate.js';
 import { assertId } from '../../services/customer/common.js';
@@ -17,7 +16,7 @@ const cleanCoord = (val, min, max, label) => {
 
 // ── Đăng nhập / tài khoản ───────────────────────────────────────────────────
 
-/** POST /auth/register { full_name, email?, phone?, password } — cần ít nhất email hoặc SĐT */
+/** POST /auth/register { full_name, email?, phone?, password }: cần ít nhất email hoặc SĐT */
 export const register = async (req, res) => {
   const b = body(req);
   const email = v.email(b.email, { required: false });
@@ -32,23 +31,12 @@ export const register = async (req, res) => {
   res.status(201).json(result);
 };
 
-/** POST /auth/login { identifier, password } — identifier là email hoặc SĐT */
+/** POST /auth/login { identifier, password }: identifier là email hoặc SĐT */
 export const login = async (req, res) => {
   const b = body(req);
   const identifier = String(b.identifier ?? b.email ?? b.phone ?? '').trim();
   if (!identifier || !b.password) throw new AppError(400, 'Vui lòng nhập email/số điện thoại và mật khẩu');
   res.json(await auth.login(identifier, String(b.password)));
-};
-
-export const providers = (req, res) => res.json(auth.providers());
-
-export const google = async (req, res) => {
-  const b = body(req);
-  res.json(await auth.socialLogin('google', { idToken: b.id_token || null, accessToken: b.access_token || null }));
-};
-
-export const facebook = async (req, res) => {
-  res.json(await auth.socialLogin('facebook', { accessToken: body(req).access_token || null }));
 };
 
 export const forgotPassword = async (req, res) => {
@@ -68,9 +56,9 @@ export const changePassword = async (req, res) => {
   res.json({ message: 'Đổi mật khẩu thành công' });
 };
 
-/** GET /auth/me — kèm has_password để app biết có cần hỏi mật khẩu cũ khi đổi mật khẩu */
+/** GET /auth/me */
 export const me = async (req, res) => {
-  res.json({ user: req.user, has_password: await auth.hasPassword(req.user.id) });
+  res.json({ user: req.user });
 };
 
 /** PATCH /profile { full_name?, email?, phone?, avatar_url? } */
@@ -83,19 +71,6 @@ export const updateProfile = async (req, res) => {
   if (b.avatar_url !== undefined) data.avatarUrl = b.avatar_url ? v.url(b.avatar_url, 'ảnh đại diện') : null;
   const user = await accountService.updateProfile(req.user.id, data);
   res.json({ user });
-};
-
-// ── Thiết bị nhận thông báo đẩy (Expo Push) ─────────────────────────────────
-
-export const registerDevice = async (req, res) => {
-  const b = body(req);
-  await push.registerDevice(req.user.id, v.text(b.token, 'token', { max: 255 }), v.oneOf(b.platform, ['android', 'ios', 'web'], 'nền tảng'));
-  res.status(201).json({ message: 'Đã đăng ký thiết bị' });
-};
-
-export const removeDevice = async (req, res) => {
-  await push.removeDevice(req.user.id, String(req.params.token ?? ''));
-  res.json({ message: 'Đã gỡ thiết bị' });
 };
 
 // ── Địa chỉ ─────────────────────────────────────────────────────────────────

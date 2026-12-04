@@ -1,5 +1,5 @@
 /**
- * App thợ: lời mời nhận đơn (offer) và toàn bộ quá trình thực hiện đơn.  [B]
+ * App thợ: lời mời nhận đơn (offer) và toàn bộ quá trình thực hiện đơn.
  *
  * Luồng trạng thái phía thợ:  accepted -> on_the_way -> arrived -> in_progress -> completed
  *   - Bắt đầu sửa: thợ xác nhận đã kiểm tra an toàn điện (ngắt nguồn, thử điện, đồ bảo hộ, báo khách)
@@ -43,15 +43,13 @@ const PHOTO_STATUSES = { before: ['arrived', 'in_progress'], after: ['in_progres
 const MAX_PHOTOS_PER_KIND = 6;
 const PHONE_VISIBLE_DAYS_AFTER = 7;
 
-// ═════════════════════════════════════════════════════════════════════════
-// Offer
-// ═════════════════════════════════════════════════════════════════════════
+// ── Offer ─────────────────────────────────────────────────────────────────────
 
 const OFFER_SQL = `
   SELECT f.id, f.order_id, f.status, f.offered_at, f.expires_at,
          GREATEST(0, CEIL(EXTRACT(EPOCH FROM f.expires_at - NOW())))::int AS expires_in_seconds,
          ROUND(EXTRACT(EPOCH FROM f.expires_at - f.offered_at))::int AS timeout_seconds,
-         f.score AS match_score, f.distance_km,
+         f.distance_km,
          o.code, o.service_id, s.name AS service_name, c.name AS category_name, o.description, o.image_urls,
          o.address_text, ST_Y(o.location::geometry) AS latitude, ST_X(o.location::geometry) AS longitude,
          o.estimated_price, u.full_name AS customer_full_name
@@ -86,9 +84,7 @@ export async function acceptOffer(workerId, offerId) {
 
 export const rejectOffer = (workerId, offerId) => dispatch.rejectOffer(workerId, offerId);
 
-// ═════════════════════════════════════════════════════════════════════════
-// Danh sách / chi tiết đơn
-// ═════════════════════════════════════════════════════════════════════════
+// ── Danh sách / chi tiết đơn ──────────────────────────────────────────────────
 
 const ITEM_SQL = `
   SELECT o.id, o.code, o.status, o.service_id, s.name AS service_name, c.name AS category_name, o.address_text,
@@ -200,7 +196,7 @@ export async function jobDetail(workerId, orderId) {
       `SELECT o.description, o.image_urls, o.cancel_reason, o.safety_checked_at,
               u.id AS customer_id, u.full_name, u.phone, u.avatar_url,
               ROUND((ST_Distance(w.current_location, o.location) / 1000)::numeric, 2) AS distance_km
-       FROM orders o JOIN users u ON u.id = o.customer_id JOIN services s ON s.id = o.service_id
+       FROM orders o JOIN users u ON u.id = o.customer_id
        LEFT JOIN workers w ON w.user_id = $2
        WHERE o.id = $1`,
       [orderId, workerId],
@@ -220,7 +216,7 @@ export async function jobDetail(workerId, orderId) {
        WHERE order_id = $1 ORDER BY created_at, id`,
       [orderId],
     ),
-    q('SELECT rating, comment, image_urls, created_at FROM reviews WHERE order_id = $1', [orderId]),
+    q('SELECT rating, comment, created_at FROM reviews WHERE order_id = $1', [orderId]),
   ]);
   const x = extra.rows[0];
   const now = Date.now();
@@ -261,15 +257,12 @@ export async function jobDetail(workerId, orderId) {
     needs_safety_check: item.status === 'arrived',
     safety_checked_at: x.safety_checked_at,
     has_pending_quote: pendingQuote,
-    // Khách trả qua app (MoMo / VNPay) sau khi thợ hoàn thành; thợ không thu tiền mặt
-    awaiting_payment: item.status === 'completed' && !item.paid,
+    // Số tiền khách cần trả qua app (MoMo / VNPay) sau khi thợ hoàn thành; thợ không thu tiền mặt
     amount_due: item.status === 'completed' && !item.paid ? total : null,
   };
 }
 
-// ═════════════════════════════════════════════════════════════════════════
-// Cập nhật tiến độ
-// ═════════════════════════════════════════════════════════════════════════
+// ── Cập nhật tiến độ ──────────────────────────────────────────────────────────
 
 export async function advanceStatus(workerId, orderId, status, safetyConfirmed = false) {
   await transaction(async (db, after) => {
@@ -296,10 +289,8 @@ export async function advanceStatus(workerId, orderId, status, safetyConfirmed =
       const { rows } = await sql(
         db,
         `UPDATE orders o SET status = 'completed', completed_at = NOW(), updated_at = NOW(),
-           final_price = o.estimated_price + o.extra_amount,
-           -- hạn bảo hành dùng ở app khách (khách gửi yêu cầu, admin xử lý); app thợ không hiện
-           warranty_until = CASE WHEN s.warranty_days > 0 THEN NOW() + make_interval(days => s.warranty_days) END
-         FROM services s WHERE s.id = o.service_id AND o.id = $1
+           final_price = o.estimated_price + o.extra_amount
+         WHERE o.id = $1
          RETURNING o.final_price`,
         [orderId],
       );
@@ -354,9 +345,7 @@ export async function cancelJob(workerId, orderId, reason) {
   return { id: orderId, status };
 }
 
-// ═════════════════════════════════════════════════════════════════════════
-// Ảnh trước / sau
-// ═════════════════════════════════════════════════════════════════════════
+// ── Ảnh trước / sau ───────────────────────────────────────────────────────────
 
 export async function addPhotos(workerId, orderId, kind, urls) {
   await transaction(async (db) => {
@@ -367,7 +356,7 @@ export async function addPhotos(workerId, orderId, kind, urls) {
     const { rows } = await sql(db, 'SELECT COUNT(*)::int AS n FROM order_photos WHERE order_id = $1 AND kind = $2', [orderId, kind]);
     if (rows[0].n + urls.length > MAX_PHOTOS_PER_KIND) throw new AppError(400, `Tối đa ${MAX_PHOTOS_PER_KIND} ảnh mỗi loại`);
     for (const url of urls) {
-      await sql(db, 'INSERT INTO order_photos (order_id, uploader_id, kind, url) VALUES ($1, $2, $3, $4)', [orderId, workerId, kind, url]);
+      await sql(db, 'INSERT INTO order_photos (order_id, kind, url) VALUES ($1, $2, $3)', [orderId, kind, url]);
     }
   });
   return jobDetail(workerId, orderId);
@@ -381,9 +370,7 @@ export async function deletePhoto(workerId, orderId, photoId) {
   return jobDetail(workerId, orderId);
 }
 
-// ═════════════════════════════════════════════════════════════════════════
-// Báo giá phát sinh (khách duyệt trên app khách: /api/customer/orders/:id/quotes/:quoteId/approve|reject)
-// ═════════════════════════════════════════════════════════════════════════
+// ── Báo giá phát sinh (khách đồng ý / từ chối trên app khách) ─────────────────
 
 export async function createQuote(workerId, orderId, description, amount) {
   await transaction(async (db, after) => {
@@ -397,8 +384,8 @@ export async function createQuote(workerId, orderId, description, amount) {
     if (qs.length) throw new AppError(400, 'Khách đã đồng ý 1 báo giá phát sinh cho đơn này');
     const { rows } = await sql(
       db,
-      'INSERT INTO order_extra_quotes (order_id, worker_id, description, amount) VALUES ($1, $2, $3, $4) RETURNING id',
-      [orderId, workerId, description, amount],
+      'INSERT INTO order_extra_quotes (order_id, description, amount) VALUES ($1, $2, $3) RETURNING id',
+      [orderId, description, amount],
     );
     after(async () => {
       emitOrderUpdated(o);

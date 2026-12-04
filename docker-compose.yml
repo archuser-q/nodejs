@@ -1,4 +1,4 @@
-# Chạy toàn bộ backend THỢ NHANH: CSDL (PostgreSQL 16 + PostGIS) + backend Node.js.  [B]
+# Chạy toàn bộ backend THỢ NHANH: CSDL (PostgreSQL 16 + PostGIS) + backend Node.js.
 # Chỉ cần Docker Desktop, không cần cài Node hay PostgreSQL, không cần file .env.
 #
 #   docker compose up -d --build     lần đầu (khoảng 2–3 phút) hoặc sau khi sửa code backend
@@ -48,13 +48,6 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
-      # Đăng nhập Google / Facebook của app khách (docs/HUONG_DAN_GOOGLE_FACEBOOK.md)
-      GOOGLE_WEB_CLIENT_ID: ${GOOGLE_WEB_CLIENT_ID:-}
-      GOOGLE_ANDROID_CLIENT_ID: ${GOOGLE_ANDROID_CLIENT_ID:-}
-      GOOGLE_IOS_CLIENT_ID: ${GOOGLE_IOS_CLIENT_ID:-}
-      FACEBOOK_APP_ID: ${FACEBOOK_APP_ID:-}
-      FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
-      PUSH_ENABLED: ${PUSH_ENABLED:-false}
     volumes:
       - media:/app/media       # ảnh tải lên từ app
     ports:

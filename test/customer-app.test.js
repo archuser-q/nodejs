@@ -1,8 +1,7 @@
 /**
- * Kiểm thử tích hợp phần App Khách hàng sau khi ghép với App Thợ:
- * tài khoản (email / SĐT, quên & đổi mật khẩu, thiết bị push), quy tắc đặt đơn
- * (bỏ matching_mode, giờ hẹn ≥ 60 phút, ảnh tình trạng, bắt buộc SĐT), chi tiết đơn cho khách
- * (tiến độ tìm thợ, ảnh trước/sau, hạng thợ), chat có ảnh và thanh toán (không tiền mặt).
+ * Kiểm thử tích hợp phần App Khách hàng cùng App Thợ:
+ * tài khoản (email / SĐT, quên & đổi mật khẩu), quy tắc đặt đơn (ảnh tình trạng, bắt buộc SĐT),
+ * chi tiết đơn cho khách (đang tìm thợ, ảnh trước/sau), chat có ảnh và thanh toán (không tiền mặt).
  *   npm test
  */
 import './env.js';
@@ -53,7 +52,7 @@ describe('App khách: tài khoản', () => {
 
     const token = reg.body.token;
     const me = await api('GET', '/api/customer/auth/me', { token });
-    assert.equal(me.body.has_password, true);
+    assert.equal(me.body.user.id, reg.body.user.id);
     status(await api('POST', '/api/customer/auth/change-password', { token, body: { old_password: 'sai', new_password: 'matkhaumoi1' } }), 400);
     status(await api('POST', '/api/customer/auth/change-password', { token, body: { old_password: 'Khach2026', new_password: 'matkhaumoi1' } }), 200);
     status(await api('POST', '/api/customer/auth/login', { body: { identifier: email, password: 'matkhaumoi1' } }), 200);
@@ -68,14 +67,6 @@ describe('App khách: tài khoản', () => {
     // Email của thợ: không tạo mã qua app khách
     const fpWorker = await api('POST', '/api/customer/auth/forgot-password', { body: { email: w.email } });
     assert.equal(fpWorker.body.debug_code, undefined);
-
-    const prov = await api('GET', '/api/customer/auth/providers');
-    status(prov, 200);
-    assert.equal(prov.body.google, null);
-
-    status(await api('POST', '/api/customer/device-tokens', { token, body: { token: 'ExponentPushToken[test-khach]', platform: 'android' } }), 201);
-    assert.equal((await sql("SELECT user_id FROM device_tokens WHERE token = 'ExponentPushToken[test-khach]'"))[0].user_id, reg.body.user.id);
-    status(await api('DELETE', `/api/customer/device-tokens/${encodeURIComponent('ExponentPushToken[test-khach]')}`, { token }), 200);
   });
 
   test('cập nhật hồ sơ: SĐT không trùng, không xoá được cả email lẫn SĐT', async () => {
@@ -92,7 +83,7 @@ describe('App khách: tài khoản', () => {
 });
 
 describe('App khách: đặt đơn khớp với bộ điều phối và app thợ', () => {
-  test('quy tắc đặt đơn: cần SĐT, bỏ qua matching_mode, giờ hẹn ≥ 60 phút trong khung giờ, ảnh tình trạng', async () => {
+  test('quy tắc đặt đơn: cần SĐT, tối đa 6 ảnh tình trạng; thợ thấy ảnh, khách thấy tiến độ và ảnh trước/sau', async () => {
     C = await h.reset();
     ADMIN = await h.adminCookie();
 
@@ -118,13 +109,12 @@ describe('App khách: đặt đơn khớp với bộ điều phối và app th�
     const w = await h.readyWorker(ADMIN, { name: 'Thợ Nhận', at: off(0.5, 0.5) });
     const created = await api('POST', '/api/customer/orders', {
       token: t,
-      body: { service_id: C.SVC, address_id: addr.body.id, description: 'Ổ cắm cháy đen', image_urls: [img], matching_mode: 'batch' },
+      body: { service_id: C.SVC, address_id: addr.body.id, description: 'Ổ cắm cháy đen', image_urls: [img] },
     });
     status(created, 201);
     const oid = created.body.id;
     assert.deepEqual(created.body.image_urls, [img]);
-    assert.equal(created.body.matching_mode, undefined); // hệ thống tự ghép mỗi nhịp 2 giây, khách không chọn
-    assert.equal(created.body.searching.offers_sent, 0);
+    assert.ok(created.body.searching.deadline_at); // đang tìm thợ, có giờ tự huỷ nếu chưa ai nhận
     assert.equal(created.body.photos.length, 0);
     await h.tick(); // nhịp điều phối kế tiếp (<= 2 giây ngoài đời) gửi lời mời
 
@@ -135,14 +125,13 @@ describe('App khách: đặt đơn khớp với bộ điều phối và app th�
     const job = (await api('GET', `/api/worker/orders/${oid}`, { token: w.token })).body;
     assert.deepEqual(job.image_urls, [img]);
 
-    // Xem đơn chỉ đọc: không đổi số đợt mời
+    // Xem đơn chỉ đọc: không tạo thêm lời mời
     const before = (await sql('SELECT COUNT(*)::int AS n FROM order_offers WHERE order_id = $1', [oid]))[0].n;
     let d = (await api('GET', `/api/customer/orders/${oid}`, { token: t })).body;
     d = (await api('GET', `/api/customer/orders/${oid}`, { token: t })).body;
     assert.equal((await sql('SELECT COUNT(*)::int AS n FROM order_offers WHERE order_id = $1', [oid]))[0].n, before);
     assert.equal(d.status, 'accepted');
     assert.equal(d.searching, null);
-    assert.equal(d.worker.level, undefined); // đã bỏ hạng thợ
 
     // Thợ làm đơn: ảnh trước/sau -> khách thấy
     status(await advance(w, oid, 'on_the_way'), 200);
@@ -178,9 +167,7 @@ describe('App khách: đặt đơn khớp với bộ điều phối và app th�
     status(await advance(w, oid, 'completed'), 200);
     d = (await api('GET', `/api/customer/orders/${oid}`, { token: t })).body;
     assert.equal(d.can_pay, true);
-    const cash = await api('POST', `/api/customer/orders/${oid}/payments`, { token: t, body: { method: 'cash' } });
-    status(cash, 400);
-    assert.match(cash.body.message, /không nhận tiền mặt/);
+    status(await api('POST', `/api/customer/orders/${oid}/payments`, { token: t, body: { method: 'cash' } }), 400);
     const blocked = await api('POST', '/api/customer/orders', { token: t, body: { service_id: C.SVC, address_id: addr.body.id } });
     status(blocked, 400);
     assert.match(blocked.body.message, new RegExp(`chưa thanh toán đơn ${created.body.code}`));

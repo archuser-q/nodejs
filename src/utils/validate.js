@@ -1,4 +1,4 @@
-/** Kiểm tra dữ liệu đầu vào cho API app thợ — báo lỗi 400 bằng câu tiếng Việt hiển thị được ngay.  [B] */
+/** Kiểm tra dữ liệu đầu vào cho API app thợ: sai thì báo lỗi 400 kèm câu tiếng Việt để app hiện luôn. */
 import { AppError } from './AppError.js';
 
 const bad = (msg) => new AppError(400, msg);

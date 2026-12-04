@@ -4,7 +4,7 @@ import { query } from '../../config/db.js';
  * Tài chính cho web quản trị (chỉ đọc).
  *  - Ví thợ: mọi biến động trong worker_transactions (thu nhập đơn, rút tiền).
  *    Ghi ví do app thợ / settlePayment() của B lo; trang admin chỉ xem và đối soát.
- *  - Thanh toán của khách: bảng payments (MoMo / VNPay) — khách không có ví, trả theo từng đơn.
+ *  - Thanh toán của khách: bảng payments (MoMo / VNPay): khách không có ví, trả theo từng đơn.
  * Lọc ngày theo giờ Việt Nam.
  */
 const VN_DAY = (p) => `(${p}::date)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh'`;
@@ -71,7 +71,7 @@ export const listTransactions = async ({ page, pageSize, ...filter }) => {
 };
 
 export const PAYMENT_METHODS = ['momo', 'vnpay'];
-export const PAYMENT_STATUSES = ['pending', 'success', 'failed', 'refunded'];
+export const PAYMENT_STATUSES = ['pending', 'success', 'failed'];
 
 export const listPayments = async ({ method, status, from, to, search, page, pageSize }) => {
   const params = [];

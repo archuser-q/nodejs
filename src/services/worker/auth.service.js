@@ -4,7 +4,7 @@ TÓM TẮT FILE auth.service.js: nghiệp vụ đăng ký, đăng nhập, đổi
 Các hàm nhỏ phía trên (issue, findByEmail, createWorker…) là phần register và login gọi tới.
 */
 /**
- * Đăng ký App Thợ bằng email + mật khẩu; đăng nhập bằng email (hoặc số điện thoại) + mật khẩu.  [B]
+ * Đăng ký App Thợ bằng email + mật khẩu; đăng nhập bằng email (hoặc số điện thoại) + mật khẩu.
  * Token giống app khách: JWT { sub, role } gửi qua header "Authorization: Bearer <token>".
  */
 import bcrypt from 'bcryptjs';
@@ -52,7 +52,7 @@ async function createWorker(db, { fullName, email, password }) {
 
 // ── Email + mật khẩu ────────────────────────────────────────────────────────
 
-// ===== ĐĂNG KÝ (controller gọi auth.register) — hàm quan trọng nhất file =====
+// ===== ĐĂNG KÝ (controller gọi auth.register): hàm quan trọng nhất file =====
 export async function register({ fullName, email, password }) { //nhận họ tên, email, mật khẩu đã được controller kiểm tra (số điện thoại thợ thêm sau, ở màn Thông tin cá nhân)
   if (await findByEmail(pool, email)) throw new AppError(409, 'Email đã được đăng ký'); //1. email đã có người dùng -> báo lỗi về app (hộp đỏ), dừng luôn
   const user = await transaction((db) => createWorker(db, { fullName, email, password })); //2. lưu vào users + workers. transaction = lưu cả 2 hoặc không lưu gì (lỗi giữa chừng thì huỷ hết, không có tài khoản thiếu dòng workers)
@@ -69,10 +69,8 @@ export async function login(identifier, password) {
   );
   const user = rows[0];
   const wrong = byEmail ? 'Sai email hoặc mật khẩu' : 'Sai số điện thoại hoặc mật khẩu';
-  if (!user?.password_hash || !(await bcrypt.compare(password, user.password_hash))) throw new AppError(401, wrong); //bcrypt.compare = so mật khẩu vừa nhập với bản mã hoá trong CSDL. Không có tài khoản hoặc sai mật khẩu đều báo chung 1 câu, để người lạ không dò được email nào đã đăng ký
+  if (!user || !(await bcrypt.compare(password, user.password_hash))) throw new AppError(401, wrong); //bcrypt.compare = so mật khẩu vừa nhập với bản mã hoá trong CSDL. Không có tài khoản hoặc sai mật khẩu đều báo chung 1 câu, để người lạ không dò được email nào đã đăng ký
   checkUsable(user);
-  // Tài khoản thợ tạo từ nơi khác (VD admin, script) mà chưa có hồ sơ thợ: tạo bù
-  await q('INSERT INTO workers (user_id) VALUES ($1) ON CONFLICT DO NOTHING', [user.id]);
   await q('UPDATE users SET last_login_at = NOW() WHERE id = $1', [user.id]);
   return issue(strip(user)); //đúng hết -> cấp token như đăng ký
 }
@@ -80,8 +78,7 @@ export async function login(identifier, password) {
 // ===== ĐỔI MẬT KHẨU (màn Tài khoản): kiểm tra mật khẩu cũ đúng thì lưu mật khẩu mới (đã mã hoá) =====
 export async function changePassword(userId, oldPassword, newPassword) {
   const { rows } = await q('SELECT password_hash FROM users WHERE id = $1', [userId]);
-  const hash = rows[0]?.password_hash;
-  if (!hash || !oldPassword || !(await bcrypt.compare(oldPassword, hash))) {
+  if (!oldPassword || !(await bcrypt.compare(oldPassword, rows[0].password_hash))) {
     throw new AppError(400, 'Mật khẩu cũ không đúng');
   }
   await q('UPDATE users SET password_hash = $2, updated_at = NOW() WHERE id = $1', [userId, await bcrypt.hash(newPassword, 10)]);

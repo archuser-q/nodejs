@@ -1,12 +1,9 @@
 /**
- * Bộ điều phối đơn: đưa thuật toán ghép cặp vào vận hành thật.  [B]
+ * Ghép thợ cho đơn (chạy ngầm ở backend, app không hiện điểm hay thứ tự của thợ).
  *
- *   khách đặt đơn (status 'matching') ─> mỗi 2 giây: Lọc -> Chấm điểm -> Chọn (đơn đặt trước xét trước) ─> lời mời 60 giây
- *                 ^                                                                              │
- *                 └── thợ Bỏ qua / hết giờ (không mời lại thợ đó) ──────────────────── thợ Nhận -> 'accepted'
- *   quá 15 phút kể từ lúc bắt đầu tìm thợ mà chưa ai nhận -> hệ thống huỷ đơn, báo khách
- *
- * Hàng đợi chính là các đơn 'matching' chưa có lời mời nào đang chờ trả lời; không có bảng hàng đợi riêng.
+ * Đơn đang tìm thợ (status 'matching') -> lọc thợ phù hợp -> chấm điểm -> mời thợ điểm cao nhất, cho 60 giây.
+ * Thợ bỏ qua / hết 60 giây / nhận rồi huỷ khi chưa tới nơi -> loại thợ đó, mời thợ điểm cao nhất còn lại.
+ * Quá 15 phút kể từ lúc bắt đầu tìm thợ mà chưa có thợ nhận -> huỷ đơn, báo khách.
  */
 import { pool, sql } from '../../config/db.js';
 import { AppError } from '../../utils/AppError.js';
@@ -26,9 +23,7 @@ const emitOfferClosed = (rows) => {
   for (const r of rows) emitToUser(Number(r.worker_id), 'offer:closed', { offer_id: Number(r.id), order_id: Number(r.order_id) });
 };
 
-// ═════════════════════════════════════════════════════════════════════════
-// 1 nhịp ghép: Lọc -> Chấm điểm -> Chia đơn
-// ═════════════════════════════════════════════════════════════════════════
+// ── 1 nhịp ghép: lọc -> chấm điểm -> mời ───────────────────────────────────────
 
 /** Đơn đang chờ ghép: 'matching', chưa có thợ, không còn lời mời nào đang chờ thợ trả lời */
 async function loadWaiting(db) {
@@ -44,14 +39,14 @@ async function loadWaiting(db) {
   return rows;
 }
 
-/** Gửi lời mời cho thợ sw (đã chấm điểm, sw.rank = hạng trong danh sách ứng viên của đơn) */
+/** Gửi lời mời 60 giây cho thợ sw */
 async function sendOffer(db, after, order, sw) {
   const { rows } = await sql(
     db,
-    `INSERT INTO order_offers (order_id, worker_id, score, distance_km, rank_position, expires_at)
-     VALUES ($1, $2, $3, $4, $5, NOW() + make_interval(secs => $6))
+    `INSERT INTO order_offers (order_id, worker_id, distance_km, expires_at)
+     VALUES ($1, $2, $3, NOW() + make_interval(secs => $4))
      RETURNING id, expires_at`,
-    [order.id, sw.id, sw.score.toFixed(5), (sw.distance_m / 1000).toFixed(3), sw.rank, OFFER_SECONDS],
+    [order.id, sw.id, (sw.distance_m / 1000).toFixed(3), OFFER_SECONDS],
   );
   const offer = rows[0];
   after(async () => {
@@ -67,8 +62,8 @@ async function sendOffer(db, after, order, sw) {
 }
 
 /**
- * Một lượt ghép (tham lam): xét các đơn đang chờ theo thứ tự đặt (đặt trước xét trước).
- * Mỗi đơn: Lọc thợ hợp lệ -> Chấm điểm -> mời thợ điểm cao nhất chưa được mời trong lượt này.
+ * Một lượt ghép: xét các đơn đang chờ theo thứ tự đặt (đặt trước xét trước).
+ * Mỗi đơn: lọc thợ phù hợp -> chấm điểm -> mời thợ điểm cao nhất chưa được mời trong lượt này.
  * Đơn chưa có thợ thì xét lại ở nhịp sau.
  */
 export async function runRound() {
@@ -77,7 +72,7 @@ export async function runRound() {
     const taken = new Set(); // thợ đã được mời trong lượt này (mỗi thợ chỉ giữ 1 lời mời)
     let assigned = 0;
     for (const order of orders) {
-      const ranked = rankCandidates(await findCandidates(db, order.id)); // Lọc + Chấm điểm, điểm cao đứng đầu
+      const ranked = rankCandidates(await findCandidates(db, order.id)); // lọc + chấm điểm, điểm cao đứng đầu
       const best = ranked.find((c) => !taken.has(Number(c.id))); // thợ điểm cao nhất còn rảnh
       if (!best) continue; // chưa có thợ nào -> nhịp sau xét lại
       taken.add(Number(best.id));
@@ -88,9 +83,7 @@ export async function runRound() {
   });
 }
 
-// ═════════════════════════════════════════════════════════════════════════
-// Hết giờ, quá hạn
-// ═════════════════════════════════════════════════════════════════════════
+// ── Hết giờ, quá hạn ──────────────────────────────────────────────────────────
 
 /** Lời mời quá 60 giây chưa trả lời -> expired; đơn được xét lại ngay ở nhịp này */
 export async function expireOffers() {
@@ -153,9 +146,7 @@ export async function closeOrderOffers(db, orderId) {
   return rows;
 }
 
-// ═════════════════════════════════════════════════════════════════════════
-// Thợ trả lời lời mời
-// ═════════════════════════════════════════════════════════════════════════
+// ── Thợ trả lời lời mời ───────────────────────────────────────────────────────
 
 /** Thợ bấm Nhận. Ai bấm trước (khoá dòng đơn) người đó được. Trả về id đơn. */
 export async function acceptOffer(workerId, offerId) {
@@ -226,7 +217,7 @@ export async function rejectOffer(workerId, offerId) {
   }
 }
 
-/** Thợ tắt nhận đơn (hoặc bị bỏ duyệt): đóng lời mời đang chờ của thợ để đơn đi tiếp (không tính là bỏ lỡ) */
+/** Thợ tắt nhận đơn (hoặc bị bỏ duyệt): đóng lời mời đang chờ của thợ để đơn chuyển cho thợ khác ngay */
 export async function closeWorkerOffers(db, after, workerId) {
   const { rows } = await sql(
     db,

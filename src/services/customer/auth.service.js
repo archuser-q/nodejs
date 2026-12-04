@@ -1,7 +1,6 @@
 /**
- * Đăng ký / đăng nhập App Khách hàng: email (hoặc SĐT) + mật khẩu, Google, Facebook, quên / đổi mật khẩu.
- * Làm theo cùng cách với app thợ (services/worker/auth.service.js) và dùng lại phần xác minh Google/Facebook
- * (services/customer/social.js), bảng password_reset_codes và mail.service của thành viên B — không sửa các file đó.
+ * Đăng ký / đăng nhập App Khách hàng: email (hoặc SĐT) + mật khẩu, quên / đổi mật khẩu.
+ * Quên mật khẩu dùng chung với app thợ (bảng password_reset_codes, mail.service).
  */
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
@@ -12,13 +11,12 @@ import { AppError } from '../../utils/AppError.js';
 import { signToken } from '../../utils/jwt.js';
 import { transaction } from '../../utils/tx.js';
 import { USER_FIELDS } from '../../middlewares/requireCustomer.js';
-import { sendEmail, smtpConfigured } from '../shared/mail.service.js';
-import { facebookEnabled, googleClientIds, verifyFacebook, verifyGoogle } from './social.js';
+import { sendEmail } from '../shared/mail.service.js';
 
 const ROLE_LABEL = { customer: 'khách hàng', worker: 'thợ', admin: 'quản trị' };
 const MAX_RESET_ATTEMPTS = 5;
 const RESET_COOLDOWN_SECONDS = 60;
-const SELECT_AUTH = `SELECT ${USER_FIELDS}, password_hash, google_id, facebook_id FROM users`;
+const SELECT_AUTH = `SELECT ${USER_FIELDS}, password_hash FROM users`;
 
 const issue = (user, extra = {}) => ({
   token: signToken({ sub: String(user.id), role: user.role }, env.mobileJwtExpiresIn),
@@ -26,7 +24,7 @@ const issue = (user, extra = {}) => ({
   ...extra,
 });
 
-const strip = ({ password_hash, google_id, facebook_id, ...user }) => user;
+const strip = ({ password_hash, ...user }) => user;
 
 const checkUsable = (user) => {
   if (user.status !== 'active') throw new AppError(403, 'Tài khoản đã bị khoá, vui lòng liên hệ CSKH');
@@ -58,11 +56,7 @@ export async function login(identifier, password) {
   const byEmail = identifier.includes('@');
   const { rows } = await q(`${SELECT_AUTH} WHERE ${byEmail ? 'lower(email) = lower($1)' : 'phone = $1'} LIMIT 1`, [identifier]);
   const user = rows[0];
-  if (user && !user.password_hash && (user.google_id || user.facebook_id)) {
-    const names = [user.google_id && 'Google', user.facebook_id && 'Facebook'].filter(Boolean).join(' / ');
-    throw new AppError(401, `Tài khoản này đăng nhập bằng ${names}. Bấm nút ${names} để đăng nhập.`);
-  }
-  if (!user?.password_hash || !(await bcrypt.compare(password, user.password_hash))) {
+  if (!user || !(await bcrypt.compare(password, user.password_hash))) {
     throw new AppError(401, byEmail ? 'Sai email hoặc mật khẩu' : 'Sai số điện thoại hoặc mật khẩu');
   }
   checkUsable(user);
@@ -72,80 +66,13 @@ export async function login(identifier, password) {
 
 export async function changePassword(userId, oldPassword, newPassword) {
   const { rows } = await q('SELECT password_hash FROM users WHERE id = $1', [userId]);
-  const hash = rows[0]?.password_hash;
-  // Tài khoản Google/Facebook chưa có mật khẩu thì được đặt mới không cần mật khẩu cũ
-  if (hash && !(oldPassword && (await bcrypt.compare(oldPassword, hash)))) throw new AppError(400, 'Mật khẩu cũ không đúng');
+  if (!oldPassword || !(await bcrypt.compare(oldPassword, rows[0].password_hash))) throw new AppError(400, 'Mật khẩu cũ không đúng');
   await q('UPDATE users SET password_hash = $2, updated_at = NOW() WHERE id = $1', [userId, await bcrypt.hash(newPassword, 10)]);
-}
-
-/** Cho app biết tài khoản đã có mật khẩu chưa (ẩn ô "mật khẩu cũ" với tài khoản Google/Facebook) */
-export async function hasPassword(userId) {
-  const { rows } = await q('SELECT password_hash IS NOT NULL AS has FROM users WHERE id = $1', [userId]);
-  return !!rows[0]?.has;
-}
-
-// ── Google / Facebook ───────────────────────────────────────────────────────
-
-export const providers = () => ({
-  google: googleClientIds().length
-    ? {
-        web_client_id: settings.googleWebClientId,
-        android_client_id: settings.googleAndroidClientId,
-        ios_client_id: settings.googleIosClientId,
-      }
-    : null,
-  facebook: facebookEnabled() ? { app_id: settings.facebookAppId } : null,
-  password_reset_by_email: true,
-  smtp_configured: smtpConfigured(),
-});
-
-export async function socialLogin(provider, tokens) {
-  const profile = provider === 'google' ? await verifyGoogle(tokens) : await verifyFacebook(tokens);
-  const col = provider === 'google' ? 'google_id' : 'facebook_id';
-  const label = provider === 'google' ? 'Google' : 'Facebook';
-
-  const result = await transaction(async (db) => {
-    let user = (await sql(db, `${SELECT_AUTH} WHERE ${col} = $1`, [profile.providerUserId])).rows[0];
-    let isNew = false;
-    if (!user) {
-      // Email đã xác minh trùng tài khoản có sẵn -> liên kết vào tài khoản đó
-      user = profile.email && profile.emailVerified ? await findByEmail(db, profile.email) : null;
-      if (user) {
-        checkUsable(user);
-        await sql(db, `UPDATE users SET ${col} = $2, avatar_url = COALESCE(avatar_url, $3), updated_at = NOW() WHERE id = $1`, [
-          user.id,
-          profile.providerUserId,
-          profile.avatarUrl,
-        ]);
-      } else {
-        if (!profile.email || !profile.emailVerified) {
-          throw new AppError(400, `Tài khoản ${label} chưa có email đã xác minh, hãy đăng ký bằng email`);
-        }
-        const { rows } = await sql(
-          db,
-          `INSERT INTO users (email, full_name, avatar_url, role, ${col}, last_login_at)
-           VALUES ($1, $2, $3, 'customer', $4, NOW()) RETURNING ${USER_FIELDS}`,
-          [
-            profile.email,
-            (profile.fullName || profile.email.split('@')[0]).slice(0, 100),
-            profile.avatarUrl,
-            profile.providerUserId,
-          ],
-        );
-        user = rows[0];
-        isNew = true;
-      }
-    }
-    checkUsable(user);
-    await sql(db, 'UPDATE users SET last_login_at = NOW() WHERE id = $1', [user.id]);
-    return { user: (await sql(db, `SELECT ${USER_FIELDS} FROM users WHERE id = $1`, [user.id])).rows[0], isNew };
-  });
-  return issue(result.user, { is_new: result.isNew });
 }
 
 // ── Quên mật khẩu (mã 6 số qua email, dùng chung bảng password_reset_codes) ──
 
-/** role: 'customer' (app khách) hoặc 'worker' (app thợ dùng chung, [B]) — mã chỉ gửi cho tài khoản đúng loại */
+/** role: 'customer' (app khách) hoặc 'worker' (app thợ); mã chỉ gửi cho tài khoản đúng loại */
 export async function forgotPassword(email, role = 'customer') {
   const generic = `Nếu email đã đăng ký, mã xác nhận gồm 6 chữ số đã được gửi tới hộp thư (hiệu lực ${settings.passwordResetCodeMinutes} phút)`;
   const user = await findByEmail(pool, email);
@@ -174,7 +101,7 @@ export async function forgotPassword(email, role = 'customer') {
     `Xin chào ${user.full_name},\n\nMã đặt lại mật khẩu của bạn là: ${code}\n` +
       `Mã có hiệu lực trong ${settings.passwordResetCodeMinutes} phút. Nếu bạn không yêu cầu, hãy bỏ qua email này.\n\nThợ Nhanh`,
   );
-  // Chạy thử (không phải production) mà chưa cấu hình SMTP / gửi lỗi: trả mã về app để vẫn thử được  [B]
+  // Chạy thử (không phải production) mà chưa cấu hình email hoặc gửi lỗi: trả mã về app để vẫn thử được
   return !isProd && !sent ? { message: generic, debug_code: code } : { message: generic };
 }
 

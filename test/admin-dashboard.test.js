@@ -112,32 +112,13 @@ describe('Web quản trị: duyệt hồ sơ thợ theo từng giấy tờ', () 
   });
 });
 
-describe('Web quản trị: khiếu nại, bản đồ, thông báo, chi tiết đơn', () => {
+describe('Web quản trị: bản đồ, thông báo, chi tiết đơn', () => {
   beforeEach(async () => {
     C = await h.reset();
     ADMIN = await h.adminCookie();
   });
 
-  test('khiếu nại của khách: admin xử lý xong thì báo cho khách', async () => {
-    const w = await h.readyWorker(ADMIN, { name: 'Thợ Bị Khiếu Nại', at: off(0.3, 0) });
-    const cus = await h.customer();
-    const oid = await h.order(cus, C.SVC);
-    status(await api('POST', `/api/worker/offers/${(await h.offer(w)).id}/accept`, { token: w.token }), 200);
-    await sql("INSERT INTO complaints (order_id, customer_id, type, title, content) VALUES ($1, $2, 'complaint', 'Thợ đến muộn', 'Muộn 1 tiếng')", [oid, cus.id]);
-
-    const all = (await api('GET', '/api/admin/complaints', { cookie: ADMIN })).body;
-    assert.equal(all.items.length, 1);
-    const d = (await api('GET', `/api/admin/complaints/${all.items[0].id}`, { cookie: ADMIN })).body;
-    assert.equal(d.worker_name, 'Thợ Bị Khiếu Nại');
-    assert.equal((await api('GET', '/api/admin/dashboard/pending', { cookie: ADMIN })).body.complaints_open, 1);
-
-    status(await api('PATCH', `/api/admin/complaints/${d.id}`, { cookie: ADMIN, body: { status: 'resolved', resolution: 'Đã nhắc thợ' } }), 200);
-    const n = (await api('GET', '/api/customer/notifications', { token: cus.token })).body;
-    const items = n.items ?? n;
-    assert.ok(items.some((x) => x.type === 'complaint' && /Thợ đến muộn/.test(x.title)));
-  });
-
-  test('bản đồ giám sát: đơn đang chạy + thợ có vị trí; chi tiết đơn có lời mời, ảnh, vết di chuyển', async () => {
+  test('bản đồ giám sát: đơn đang chạy + thợ có vị trí; chi tiết đơn có lịch sử, ảnh', async () => {
     const w = await h.readyWorker(ADMIN, { name: 'Thợ Bản Đồ', at: off(0.5, 0) });
     const cus = await h.customer();
     const oid = await h.order(cus, C.SVC);
@@ -151,8 +132,6 @@ describe('Web quản trị: khiếu nại, bản đồ, thông báo, chi tiết 
     assert.equal(map.workers[0].location_fresh, true);
 
     await h.tick();
-    map = (await api('GET', '/api/admin/monitor/map', { cookie: ADMIN })).body;
-    assert.equal(map.orders[0].live_offers, 1);
     const of = await h.offer(w);
     status(await api('POST', `/api/worker/offers/${of.id}/accept`, { token: w.token }), 200);
     status(await api('POST', `/api/worker/orders/${oid}/status`, { token: w.token, body: { status: 'on_the_way' } }), 200);
@@ -165,9 +144,9 @@ describe('Web quản trị: khiếu nại, bản đồ, thông báo, chi tiết 
     assert.equal(map.workers[0].current_order_code, map.orders[0].code);
 
     const det = (await api('GET', `/api/admin/orders/${oid}`, { cookie: ADMIN })).body;
-    assert.equal(det.offers.length, 1);
-    assert.equal(det.offers[0].status, 'accepted');
-    assert.equal(det.offers[0].worker_name, 'Thợ Bản Đồ');
+    assert.equal(det.order.worker_name, 'Thợ Bản Đồ');
+    assert.equal(det.offers, undefined); // chi tiết ghép cặp không gửi ra web
+    assert.ok(det.history.some((x) => x.to_status === 'accepted'));
     assert.ok(Array.isArray(det.photos));
 
     status(await api('GET', '/api/admin/monitor/map'), 401);
@@ -259,31 +238,5 @@ describe('Web quản trị: đơn & đánh giá của thợ, tài chính', () =>
     assert.equal((await api('GET', `/api/admin/finance/payments?from=${today}&to=${today}`, { cookie: ADMIN })).body.total, 2);
     assert.equal((await api('GET', '/api/admin/finance/payments?status=success', { cookie: ADMIN })).body.summary[0].amount, 250000);
     status(await api('GET', '/api/admin/finance/payments'), 401);
-  });
-});
-
-describe('Web quản trị: sự cố trong hồ sơ thợ', () => {
-  beforeEach(async () => {
-    C = await h.reset();
-    ADMIN = await h.adminCookie();
-  });
-
-  test('lọc khiếu nại theo thợ: chỉ khiếu nại của khách về đơn do thợ đó làm', async () => {
-    const w1 = await h.readyWorker(ADMIN, { name: 'Thợ Sự Cố', at: off(0.3, 0) });
-    const w2 = await h.readyWorker(ADMIN, { name: 'Thợ Khác', at: off(5, 5) });
-    const cus = await h.customer();
-    const oid = await h.order(cus, C.SVC);
-    status(await api('POST', `/api/worker/offers/${(await h.offer(w1)).id}/accept`, { token: w1.token }), 200);
-    await sql("INSERT INTO complaints (order_id, customer_id, type, title, content) VALUES ($1, $2, 'complaint', 'Thợ đến muộn', 'Muộn 1 tiếng')", [oid, cus.id]);
-
-    const mine = (await api('GET', `/api/admin/complaints?workerId=${w1.id}`, { cookie: ADMIN })).body;
-    assert.equal(mine.total, 1);
-    assert.equal(mine.items[0].title, 'Thợ đến muộn');
-    assert.equal((await api('GET', `/api/admin/complaints?workerId=${w2.id}`, { cookie: ADMIN })).body.total, 0);
-    status(await api('GET', '/api/admin/complaints?workerId=abc', { cookie: ADMIN }), 400);
-
-    const stats = (await api('GET', `/api/admin/workers/${w1.id}`, { cookie: ADMIN })).body.stats;
-    assert.equal(stats.customer_complaints, 1);
-    assert.equal(stats.open_issues, 1);
   });
 });

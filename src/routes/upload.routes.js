@@ -1,5 +1,5 @@
 /**
- * Tải ảnh lên (dùng chung app thợ / app khách): giấy tờ thợ, ảnh trước/sau, ảnh chat, ảnh đại diện.  [B]
+ * Tải ảnh lên (dùng chung app thợ / app khách): giấy tờ thợ, ảnh trước/sau, ảnh chat, ảnh đại diện.
  *
  *   POST /api/uploads   multipart/form-data, trường "file"   ->   201 { url, path, size, content_type }
  *

@@ -12,7 +12,7 @@ const buildUpdate = (data, allowed) => {
 
 export const listCategories = async () => {
   const { rows } = await query(
-    `SELECT c.id, c.name, c.icon_url, c.description, c.sort_order, c.is_active, c.created_at,
+    `SELECT c.id, c.name, c.description, c.sort_order, c.is_active, c.created_at,
             COUNT(s.id)::int AS service_count
      FROM service_categories c
      LEFT JOIN services s ON s.category_id = c.id
@@ -24,16 +24,16 @@ export const listCategories = async () => {
 
 export const createCategory = async (data) => {
   const { rows } = await query(
-    `INSERT INTO service_categories (name, icon_url, description, sort_order)
-     VALUES ($1, $2, $3, COALESCE($4, 0))
+    `INSERT INTO service_categories (name, description, sort_order)
+     VALUES ($1, $2, COALESCE($3, 0))
      RETURNING *`,
-    [data.name, data.icon_url ?? null, data.description ?? null, data.sort_order ?? null],
+    [data.name, data.description ?? null, data.sort_order ?? null],
   );
   return rows[0];
 };
 
 export const updateCategory = async (id, data) => {
-  const { set, values } = buildUpdate(data, ['name', 'icon_url', 'description', 'sort_order', 'is_active']);
+  const { set, values } = buildUpdate(data, ['name', 'description', 'sort_order', 'is_active']);
   const { rows } = await query(
     `UPDATE service_categories SET ${set} WHERE id = $1 RETURNING *`,
     [id, ...values],
@@ -57,7 +57,7 @@ export const listServices = async ({ categoryId, search }) => {
 
   const { rows } = await query(
     `SELECT s.id, s.category_id, c.name AS category_name, s.name, s.description,
-            s.base_price::float8 AS base_price, s.unit, s.warranty_days, s.is_active, s.updated_at,
+            s.base_price::float8 AS base_price, s.unit, s.is_active, s.updated_at,
             (SELECT COUNT(*) FROM orders o WHERE o.service_id = s.id)::int AS order_count
      FROM services s
      JOIN service_categories c ON c.id = s.category_id
@@ -70,17 +70,17 @@ export const listServices = async ({ categoryId, search }) => {
 
 export const createService = async (data) => {
   const { rows } = await query(
-    `INSERT INTO services (category_id, name, description, base_price, unit, warranty_days)
-     VALUES ($1, $2, $3, $4, COALESCE($5, 'lần'), COALESCE($6, 0))
+    `INSERT INTO services (category_id, name, description, base_price, unit)
+     VALUES ($1, $2, $3, $4, COALESCE($5, 'lần'))
      RETURNING *`,
-    [data.category_id, data.name, data.description ?? null, data.base_price, data.unit ?? null, data.warranty_days ?? null],
+    [data.category_id, data.name, data.description ?? null, data.base_price, data.unit ?? null],
   );
   return rows[0];
 };
 
 export const updateService = async (id, data) => {
   const { set, values } = buildUpdate(data, [
-    'category_id', 'name', 'description', 'base_price', 'unit', 'warranty_days', 'is_active',
+    'category_id', 'name', 'description', 'base_price', 'unit', 'is_active',
   ]);
   const { rows } = await query(
     `UPDATE services SET ${set}, updated_at = NOW() WHERE id = $1 RETURNING *`,

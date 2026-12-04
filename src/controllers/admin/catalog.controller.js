@@ -31,7 +31,6 @@ const bool = (body, key) => {
 
 const parseCategory = (body = {}, partial = false) => ({
   name: text(body, 'name', { required: !partial }),
-  icon_url: text(body, 'icon_url'),
   description: text(body, 'description'),
   sort_order: int(body, 'sort_order'),
   is_active: partial ? bool(body, 'is_active') : undefined,
@@ -43,7 +42,6 @@ const parseService = (body = {}, partial = false) => ({
   description: text(body, 'description'),
   base_price: int(body, 'base_price', { required: !partial }),
   unit: text(body, 'unit'),
-  warranty_days: int(body, 'warranty_days'),
   is_active: partial ? bool(body, 'is_active') : undefined,
 });
 

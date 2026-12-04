@@ -1,7 +1,6 @@
 import { pool, query } from '../../config/db.js';
 import { AppError } from '../../utils/AppError.js';
-import { BUSY_SQL } from '../worker/state.js'; // [B] "đang bận" tính từ đơn chưa xong
-import { acceptanceRate } from '../../algorithms/scoring.js'; // [B]
+import { BUSY_SQL } from '../worker/state.js'; // "đang bận" tính từ đơn chưa xong
 
 // Hồ sơ cần admin xử lý: đã bấm "Gửi hồ sơ" và đang chờ duyệt, hoặc thợ đã duyệt nhưng gửi giấy tờ mới
 const NEEDS_REVIEW = `((w.verification_status = 'pending' AND w.submitted_at IS NOT NULL)
@@ -15,8 +14,6 @@ export const listWorkers = async ({ search, verification, status, review, page, 
   if (status) {
     params.push(status);
     conditions.push(`u.status = $${params.length}`);
-  } else {
-    conditions.push(`u.status <> 'deleted'`);
   }
 
   if (verification) {
@@ -64,12 +61,7 @@ export const getWorkerDetail = async (id) => {
               w.bio, w.experience_years, w.verification_status, w.verification_note, w.verified_at, w.submitted_at,
               vb.full_name AS verified_by_name, ${BUSY_SQL} AS is_busy, w.location_updated_at,
               w.is_online, w.rating_avg::float8 AS rating_avg, w.rating_count,
-              w.total_jobs, w.wallet_balance::float8 AS wallet_balance,
-              -- [B] tỷ lệ nhận đơn 30 ngày (cùng công thức tiêu chí "Nhận đơn" của ghép cặp)
-              (SELECT COUNT(*) FROM order_offers f WHERE f.worker_id = w.user_id AND f.offered_at >= NOW() - interval '30 days'
-                 AND f.status IN ('accepted', 'cancelled'))::int AS offers_taken,
-              (SELECT COUNT(*) FROM order_offers f WHERE f.worker_id = w.user_id AND f.offered_at >= NOW() - interval '30 days'
-                 AND f.status IN ('rejected', 'expired'))::int AS offers_missed
+              w.total_jobs, w.wallet_balance::float8 AS wallet_balance
        FROM users u JOIN workers w ON w.user_id = u.id
        LEFT JOIN users vb ON vb.id = w.verified_by
        WHERE u.id = $1 AND u.role = 'worker'`,
@@ -81,7 +73,7 @@ export const getWorkerDetail = async (id) => {
        WHERE ws.worker_id = $1 ORDER BY c.name`,
       [id],
     ),
-    // [B] Ảnh bắt buộc: bản mới nhất của mỗi loại là bản hiện tại; thợ đã duyệt gửi ảnh mới thì ảnh cũ thành "Bản cũ"
+    // Ảnh bắt buộc: bản mới nhất của mỗi loại là bản hiện tại; thợ đã duyệt gửi ảnh mới thì ảnh cũ thành "Bản cũ"
     // (vẫn hiệu lực tới khi admin duyệt ảnh mới). Chứng chỉ: ảnh nào cũng là bản hiện tại.
     query(
       `SELECT d.id, d.doc_type, d.file_url, d.status, d.reject_reason, d.created_at, d.reviewed_at,
@@ -99,12 +91,7 @@ export const getWorkerDetail = async (id) => {
     query(
       `SELECT COUNT(*) FILTER (WHERE status = 'completed')::int AS completed_orders,
               COUNT(*) FILTER (WHERE status = 'cancelled')::int AS cancelled_orders,
-              COALESCE(SUM(final_price) FILTER (WHERE status = 'completed'), 0)::float8 AS total_revenue,
-              -- Khiếu nại của khách về đơn của thợ
-              (SELECT COUNT(*) FROM complaints c JOIN orders o ON o.id = c.order_id
-                 WHERE o.worker_id = $1)::int AS customer_complaints,
-              (SELECT COUNT(*) FROM complaints c JOIN orders o ON o.id = c.order_id
-                 WHERE o.worker_id = $1 AND c.status IN ('open', 'processing'))::int AS open_issues
+              COALESCE(SUM(final_price) FILTER (WHERE status = 'completed'), 0)::float8 AS total_revenue
        FROM orders WHERE worker_id = $1`,
       [id],
     ),
@@ -115,7 +102,7 @@ export const getWorkerDetail = async (id) => {
       [id],
     ),
     query(
-      // [B] ngân hàng của thợ lưu ngay trong bảng workers
+      // ngân hàng của thợ lưu ngay trong bảng workers
       `SELECT bank_name, bank_account_number AS account_number, bank_account_holder AS account_holder,
             bank_updated_at AS updated_at
      FROM workers WHERE user_id = $1 AND bank_name IS NOT NULL`,
@@ -124,10 +111,9 @@ export const getWorkerDetail = async (id) => {
   ]);
 
   if (!profile.rows[0]) throw new AppError(404, 'Không tìm thấy thợ');
-  const { offers_taken, offers_missed, ...worker } = profile.rows[0];
 
   return {
-    worker: { ...worker, acceptance_rate: acceptanceRate(offers_taken, offers_missed) },
+    worker: profile.rows[0],
     skills: skills.rows,
     documents: documents.rows,
     stats: stats.rows[0],
@@ -143,7 +129,7 @@ const DOC_LABEL = {
   certificate: 'Chứng chỉ',
 };
 
-// [B] Mỗi loại ảnh bắt buộc chỉ giữ 1 ảnh đã duyệt: ảnh mới được duyệt thì xoá ảnh cũ cùng loại
+// Mỗi loại ảnh bắt buộc chỉ giữ 1 ảnh đã duyệt: ảnh mới được duyệt thì xoá ảnh cũ cùng loại
 const dropReplacedDocs = (client, workerId) =>
   client.query(
     `DELETE FROM worker_documents d
@@ -300,7 +286,7 @@ export const listWorkerOrders = async (id, { group, page, pageSize }) => {
 export const listWorkerReviews = async (id, { rating, page, pageSize }) => {
   const [list, dist] = await Promise.all([
     query(
-      `SELECT r.id, r.rating, r.comment, r.image_urls, r.created_at,
+      `SELECT r.id, r.rating, r.comment, r.created_at,
               o.id AS order_id, o.code AS order_code, s.name AS service_name, u.full_name AS customer_name,
               COUNT(*) OVER()::int AS total
        FROM reviews r

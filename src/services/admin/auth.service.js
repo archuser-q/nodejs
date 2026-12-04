@@ -1,4 +1,4 @@
-import bcrypt from 'bcrypt';
+import bcrypt from 'bcryptjs';
 import { query } from '../../config/db.js';
 import { AppError } from '../../utils/AppError.js';
 import { signToken } from '../../utils/jwt.js';

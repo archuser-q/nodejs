@@ -5,7 +5,7 @@ import * as finance from '../../controllers/worker/finance.controller.js';
 import { requireWorker } from '../../middlewares/requireWorker.js';
 
 /**
- * API App Thợ — /api/worker/...  [B]
+ * API App Thợ: /api/worker/...
  * Đăng nhập trả về token, các API còn lại gửi header "Authorization: Bearer <token>" (role = worker).
  * Quy ước giống app khách: trả JSON trực tiếp, lỗi { message }, danh sách { items, total, page, pageSize }.
  */
@@ -28,14 +28,14 @@ router.post('/auth/change-password', account.changePassword);
 router.get('/me', account.me); //Yêu cầu GET tới /me thì giao cho hàm me trong account.controller.js (dùng cho lấy hồ sơ thợ, app/frontend gọi qua useWorkerMe)
 router.patch('/profile', account.updateProfile); //Yêu cầu PATCH tới /profile (sửa hồ sơ) thì giao cho hàm updateProfile trong account.controller.js
 router.put('/skills', account.setSkills); //PUT /api/worker/skills: lưu các nhóm dịch vụ thợ vừa tick (bấm "Lưu" ở màn Nhóm dịch vụ), chuyển cho hàm setSkills trong account.controller.js xử lý
-router.post('/documents', account.addDocument);
+router.post('/documents', account.addDocument); //POST /api/worker/documents: lưu 1 ảnh giấy tờ vào hồ sơ (sau khi ảnh đã tải lên máy chủ), chuyển cho hàm addDocument trong account.controller.js xử lý
 router.delete('/documents/:id', account.deleteDocument);
-router.post('/verification/submit', account.submitVerification);
+router.post('/verification/submit', account.submitVerification); //POST /api/worker/verification/submit: gửi hồ sơ cho admin duyệt (bấm "Gửi hồ sơ xét duyệt"), chuyển cho hàm submitVerification trong account.controller.js xử lý
 router.put('/bank-account', account.setBankAccount);
 
 // ── Nhận đơn & vị trí ───────────────────────────────────────────────────────
 router.get('/home', account.home);
-router.patch('/availability', account.setAvailability);
+router.patch('/availability', account.setAvailability); //PATCH /api/worker/availability: bật/tắt nhận đơn (gạt công tắc ở Trang chủ, hoặc app tự tắt khi đăng xuất), chuyển cho hàm setAvailability trong account.controller.js xử lý
 router.patch('/location', account.updateLocation);
 router.get('/offers/current', job.currentOffer);
 router.post('/offers/:offerId/accept', job.acceptOffer);

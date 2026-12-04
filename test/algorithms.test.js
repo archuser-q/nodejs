@@ -17,7 +17,6 @@ test('hàm điểm: 5 tiêu chí đúng công thức (ví dụ trong docs/MATCHI
   const expect = 0.35 * 0.8 + 0.3 * trust + 0.15 * 0.5 + 0.1 * 0.8 + 0.1 * 0.8;
   assert.ok(Math.abs(s.score - expect) < 1e-12);
   assert.equal(Math.round(s.score * 1000) / 1000, 0.788);
-  assert.equal(s.rank, 1);
   // bằng điểm thì thợ gần hơn rồi id nhỏ hơn đứng trước; điểm cao hơn một chút thì lên đầu
   const tie = rankCandidates([
     { ...c, id: 3 },
@@ -26,7 +25,6 @@ test('hàm điểm: 5 tiêu chí đúng công thức (ví dụ trong docs/MATCHI
     { ...c, id: 1, distance_m: 2001 },
   ]);
   assert.deepEqual(tie.map((x) => x.id), [9, 2, 3, 1]);
-  assert.deepEqual(tie.map((x) => x.rank), [1, 2, 3, 4]);
   // ngoài bán kính / số năm vượt trần / quá tải đều bị chặn về [0, 1]
   const [far] = rankCandidates([{ ...c, distance_m: 50_000, jobs_in_category: 400, jobs_today: 12 }]);
   assert.deepEqual([far.criteria.distance, far.criteria.experience, far.criteria.workload], [0, 1, 0]);

@@ -1,4 +1,4 @@
-# Backend THỢ NHANH (Node.js + Express) chạy trong Docker, cùng CSDL trong docker-compose.yml  [B]
+# Backend THỢ NHANH (Node.js + Express) chạy trong Docker, cùng CSDL trong docker-compose.yml
 FROM node:22-slim
 WORKDIR /app
 ENV TZ=Asia/Ho_Chi_Minh NODE_ENV=development

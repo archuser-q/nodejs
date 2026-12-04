@@ -1,20 +1,17 @@
 /**
- * Bước 2 của ghép cặp: chấm "điểm phù hợp" cho từng cặp thợ – đơn. Thuần, không truy cập CSDL.  [B]
- * Thông số CỐ ĐỊNH trong code (không có trang cấu hình): sửa ở đây là đổi cho cả hệ thống.
+ * Bước 2 của ghép cặp: chấm "điểm phù hợp" cho từng thợ với 1 đơn (chỉ tính toán, không đọc CSDL).
  *
  *   S = 0,35·Khoảng cách + 0,30·Tin cậy + 0,15·Kinh nghiệm + 0,10·Nhận đơn + 0,10·Đơn hôm nay
  *   mỗi tiêu chí thuộc [0, 1], tổng trọng số = 1  =>  S thuộc [0, 1]
  *
  *   Khoảng cách = 1 − d / R                 d = khoảng cách thợ – nhà khách (PostGIS), R = bán kính 10 km
- *   Tin cậy     = 0,6 · R̄ / 5 + 0,4 · làm trọn      chỉ dùng trong backend, app không hiển thị
- *       R̄       = (5 × 4 + tổng số sao) / (5 + số lượt đánh giá)    số sao làm mượt: coi như thợ nào cũng có
- *                 sẵn 5 lượt 4 sao (thợ mới 1 lượt 5★ -> 4,17★; thợ cũ 100 lượt TB 4,8★ -> 4,76★)
- *       làm trọn = (giữ + 3) / (giữ + tự huỷ + 3)   trong các đơn thợ đã nhận 30 ngày gần nhất,
- *                 phần đơn thợ không tự huỷ (+3 lần "ảo" để thợ mới không bị 0)
+ *   Tin cậy     = 0,6 · R̄ / 5 + 0,4 · làm trọn
+ *       R̄       = (5 × 4 + tổng số sao) / (5 + số lượt đánh giá)   coi như thợ nào cũng có sẵn 5 lượt 4 sao,
+ *                 để thợ mới có 1 lượt 5 sao không vượt thợ cũ nhiều đánh giá tốt
+ *       làm trọn = (giữ + 3) / (giữ + tự huỷ + 3)   đơn thợ đã nhận trong 30 ngày, +3 để thợ mới không bị 0
  *   Kinh nghiệm = min(số đơn đã hoàn thành cùng nhóm dịch vụ, 20) / 20
- *                 dữ liệu hệ thống tự ghi, không khai khống được (số năm kinh nghiệm thợ tự khai chỉ để khách tham khảo)
- *   Nhận đơn    = (nhận + 3) / (nhận + bỏ lỡ + 3)   lời mời 30 ngày gần nhất; bỏ lỡ = bấm bỏ qua / hết giờ
- *   Đơn hôm nay = 1 − min(số đơn hôm nay, 5) / 5    chia đều việc
+ *   Nhận đơn    = (nhận + 3) / (nhận + bỏ lỡ + 3)   lời mời trong 30 ngày; bỏ lỡ = bấm bỏ qua hoặc hết giờ
+ *   Đơn hôm nay = 1 − min(số đơn hôm nay, 5) / 5    ưu tiên thợ hôm nay làm ít đơn
  */
 export const RADIUS_KM = 10; // bán kính tìm thợ
 export const WEIGHTS = Object.freeze({ distance: 0.35, trust: 0.3, experience: 0.15, acceptance: 0.1, workload: 0.1 });
@@ -68,12 +65,8 @@ export const scoreCandidate = (candidate) => {
   return { ...candidate, criteria, score };
 };
 
-/**
- * Chấm điểm + xếp hạng giảm dần. Bằng điểm thì thợ gần hơn đứng trước, rồi id nhỏ hơn
- * (chạy lại luôn ra cùng kết quả). Mỗi ứng viên có thêm rank (1 = điểm cao nhất).
- */
+/** Chấm điểm rồi sắp xếp điểm cao trước. Bằng điểm thì thợ gần hơn đứng trước, rồi id nhỏ hơn */
 export const rankCandidates = (candidates) =>
   candidates
     .map(scoreCandidate)
-    .sort((a, b) => b.score - a.score || a.distance_m - b.distance_m || Number(a.id) - Number(b.id))
-    .map((c, i) => ({ ...c, rank: i + 1 }));
+    .sort((a, b) => b.score - a.score || a.distance_m - b.distance_m || Number(a.id) - Number(b.id));

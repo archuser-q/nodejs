@@ -1,7 +1,7 @@
 import { AppError } from '../utils/AppError.js';
 import { authenticate, bearerToken } from './requireCustomer.js';
 
-/** API app thợ: header "Authorization: Bearer <token>" của tài khoản role = worker.  [B] */
+/** API app thợ: header "Authorization: Bearer <token>" của tài khoản role = worker. */
 export const requireWorker = async (req, res, next) => {
   try {
     req.user = await authenticate(bearerToken(req), ['worker']);

@@ -51,8 +51,8 @@ export async function reset() {
   // 2 nhóm chuyên môn trong nghề điện (nền tảng chỉ gồm dịch vụ của thợ điện)
   const [cat] = await sql("INSERT INTO service_categories (name, sort_order) VALUES ('Sửa chữa điện', 1) RETURNING id");
   const [cat2] = await sql("INSERT INTO service_categories (name, sort_order) VALUES ('Đi dây & tủ điện', 2) RETURNING id");
-  const [s1] = await sql("INSERT INTO services (category_id, name, base_price, unit, warranty_days) VALUES ($1, 'Sửa chập điện', 250000, 'lần', 30) RETURNING id", [cat.id]);
-  const [s2] = await sql("INSERT INTO services (category_id, name, base_price, unit, warranty_days) VALUES ($1, 'Lắp đặt tủ điện', 500000, 'tủ', 90) RETURNING id", [cat2.id]);
+  const [s1] = await sql("INSERT INTO services (category_id, name, base_price, unit) VALUES ($1, 'Sửa chập điện', 250000, 'lần') RETURNING id", [cat.id]);
+  const [s2] = await sql("INSERT INTO services (category_id, name, base_price, unit) VALUES ($1, 'Lắp đặt tủ điện', 500000, 'tủ') RETURNING id", [cat2.id]);
   const hash = await bcrypt.hash('12345678', 10);
   await sql("INSERT INTO users (email, password_hash, full_name, role) VALUES ('admin@test.vn', $1, 'Admin', 'admin')", [hash]);
   return { CAT: cat.id, CAT2: cat2.id, SVC: s1.id, SVC2: s2.id };

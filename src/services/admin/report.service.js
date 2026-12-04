@@ -8,7 +8,7 @@ const RANGE = `(o.created_at AT TIME ZONE '${TZ}') >= $1::date
 export const getReport = async ({ from, to, groupBy }) => {
   const range = [from, to];
 
-  const [summary, timeline, categories, cancelReasons, topWorkers, matching] = await Promise.all([
+  const [summary, timeline, categories, cancelReasons, topWorkers] = await Promise.all([
     query(
       `SELECT COUNT(*)::int AS total_orders,
               COUNT(*) FILTER (WHERE o.status = 'completed')::int AS completed_orders,
@@ -77,16 +77,6 @@ export const getReport = async ({ from, to, groupBy }) => {
        LIMIT 10`,
       range,
     ),
-    // [B] Hiệu quả ghép cặp trong kỳ (mỗi nhịp 2 giây, đơn đặt trước được mời thợ điểm cao nhất còn rảnh)
-    query(
-      `SELECT COUNT(*)::int AS total_orders,
-              COUNT(*) FILTER (WHERE o.status = 'completed')::int AS completed_orders,
-              COUNT(*) FILTER (WHERE o.status = 'cancelled' AND o.accepted_at IS NULL)::int AS unmatched_cancelled,
-              ROUND(AVG(EXTRACT(EPOCH FROM o.accepted_at - o.created_at) / 60)::numeric, 1)::float8 AS avg_wait_minutes
-       FROM orders o
-       WHERE ${RANGE}`,
-      range,
-    ),
   ]);
 
   return {
@@ -95,6 +85,5 @@ export const getReport = async ({ from, to, groupBy }) => {
     categories: categories.rows,
     cancelReasons: cancelReasons.rows,
     topWorkers: topWorkers.rows,
-    matching: matching.rows[0],
   };
 };

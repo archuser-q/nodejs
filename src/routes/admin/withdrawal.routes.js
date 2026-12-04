@@ -1,5 +1,5 @@
 /**
- * [B] Lịch sử rút tiền của thợ (web admin chỉ xem). Thợ rút là thành công ngay (giả lập chuyển khoản), không cần admin duyệt.
+ * Lịch sử rút tiền của thợ (web admin chỉ xem). Thợ rút là thành công ngay (giả lập chuyển khoản), không cần admin duyệt.
  *   GET /api/admin/withdrawals ?page&pageSize
  */
 import { Router } from 'express';

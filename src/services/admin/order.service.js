@@ -2,7 +2,7 @@ import { pool, query } from '../../config/db.js';
 import { AppError } from '../../utils/AppError.js';
 import { emitToUser } from '../../realtime/socket.js';
 import { emitOrderUpdated, notify } from '../shared/notify.service.js';
-import { closeOrderOffers } from '../matching/dispatch.service.js'; // [B]
+import { closeOrderOffers } from '../matching/dispatch.service.js';
 
 export const listOrders = async ({ search, status, from, to, page, pageSize }) => {
   const params = [];
@@ -50,12 +50,12 @@ export const listOrders = async ({ search, status, from, to, page, pageSize }) =
 };
 
 export const getOrderDetail = async (id) => {
-  const [order, history, quotes, payments, review, photos, offers] = await Promise.all([
+  const [order, history, quotes, payments, review, photos] = await Promise.all([
     query(
       `SELECT o.id, o.code, o.status, o.address_text, o.description, o.image_urls,
               o.created_at, o.accepted_at, o.started_at, o.completed_at,
-              o.cancelled_at, o.cancel_reason, o.warranty_until,
-              o.safety_checked_at, -- [B] thợ xác nhận kiểm tra an toàn điện lúc bắt đầu sửa (app thợ)
+              o.cancelled_at, o.cancel_reason,
+              o.safety_checked_at, -- thợ xác nhận kiểm tra an toàn điện lúc bắt đầu sửa
               o.estimated_price::float8 AS estimated_price, o.extra_amount::float8 AS extra_amount,
               o.final_price::float8 AS final_price, o.commission_amount::float8 AS commission_amount,
               ST_Y(o.location::geometry) AS lat, ST_X(o.location::geometry) AS lng,
@@ -94,19 +94,9 @@ export const getOrderDetail = async (id) => {
       `SELECT id, rating, comment, created_at FROM reviews WHERE order_id = $1`,
       [id],
     ),
-    // Ảnh trước / sau khi sửa do thợ chụp trên app thợ (bằng chứng khi có khiếu nại)
+    // Ảnh trước / sau khi sửa do thợ chụp trên app thợ
     query(
       `SELECT id, kind, url, created_at FROM order_photos WHERE order_id = $1 ORDER BY kind DESC, created_at`,
-      [id],
-    ),
-    // [B] Lịch sử lời mời: mời ai, hạng mấy trong danh sách ứng viên, điểm phù hợp, thợ trả lời thế nào
-    query(
-      `SELECT f.id, f.worker_id, u.full_name AS worker_name, f.rank_position,
-              f.score::float8 AS score, f.distance_km::float8 AS distance_km, f.status, f.cancel_reason,
-              f.offered_at, f.expires_at, f.responded_at
-       FROM order_offers f JOIN users u ON u.id = f.worker_id
-       WHERE f.order_id = $1
-       ORDER BY f.offered_at, f.id`,
       [id],
     ),
   ]);
@@ -120,7 +110,6 @@ export const getOrderDetail = async (id) => {
     payments: payments.rows,
     review: review.rows[0] ?? null,
     photos: photos.rows,
-    offers: offers.rows,
   };
 };
 
@@ -151,7 +140,7 @@ export const cancelOrder = async (id, adminId, reason) => {
        VALUES ($1, $2, 'cancelled', $3, $4)`,
       [id, order.status, adminId, reason],
     );
-    // [B] đóng lời mời đang mở (không tính là thợ bỏ lỡ)
+    // đóng lời mời đang chờ thợ trả lời của đơn này
     const closed = await closeOrderOffers(client, id);
 
     await client.query('COMMIT');
@@ -163,7 +152,7 @@ export const cancelOrder = async (id, adminId, reason) => {
     client.release();
   }
 
-  // [B] sau khi COMMIT: báo cho khách + thợ (thợ có thể đang trên đường tới), gỡ lời mời trên app thợ
+  // lưu xong: báo cho khách + thợ (thợ có thể đang trên đường tới), gỡ lời mời trên app thợ
   const { order, closed } = after;
   for (const f of closed) emitToUser(Number(f.worker_id), 'offer:closed', { offer_id: Number(f.id), order_id: Number(id) });
   emitOrderUpdated({ ...order, status: 'cancelled' });

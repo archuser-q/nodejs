@@ -1,4 +1,4 @@
-/** App thợ: lời mời nhận đơn, đơn của tôi, ảnh, báo giá phát sinh, chat.  [B] */
+/** App thợ: lời mời nhận đơn, đơn của tôi, ảnh, báo giá phát sinh, chat. */
 import * as jobs from '../../services/worker/job.service.js';
 import * as chat from '../../services/customer/interaction.service.js';
 import { AppError } from '../../utils/AppError.js';

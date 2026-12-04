@@ -1,6 +1,6 @@
-# API App Thợ (`/api/worker`) — thành viên B
+# API App Thợ (`/api/worker`)
 
-45 endpoint, khai báo trong `src/routes/worker/index.js`. Quy ước chung (giống API app khách):
+41 endpoint, khai báo trong `src/routes/worker/index.js`. Quy ước chung (giống API app khách):
 
 - Đăng nhập trả `{ token, user }` (JWT, role `worker`); các API còn lại gửi `Authorization: Bearer <token>`.
 - Lỗi luôn là `{ "message": "..." }` tiếng Việt, app hiện thẳng. Danh sách trả `{ items, total, page, pageSize }`.
@@ -24,7 +24,7 @@
 | Method & path | Ghi chú |
 |---|---|
 | `GET /auth/me` · `POST /auth/change-password` `{ old_password, new_password }` | |
-| `GET /me` | `user`, `profile` (`review_state`, số năm tự khai, sao, `cancel_rate` = tỷ lệ tự huỷ 30 ngày (null nếu chưa nhận đơn), `acceptance_rate`, `is_busy`…), `skills`, `documents` (mới → cũ), `bank_account`, `onboarding` (`missing`, `can_submit`, `reject_reasons`…), `settings` (phí 15 %, rút tối thiểu) |
+| `GET /me` | `user`, `profile` (`review_state`, số năm tự khai, sao, `cancel_rate` = tỷ lệ tự huỷ 30 ngày (null nếu chưa nhận đơn), `availability`…), `skills`, `documents` (mới → cũ), `bank_account`, `onboarding` (`missing`, `can_submit`, `reject_reasons`…), `settings` (phí 15 %, rút tối thiểu) |
 | `PATCH /profile` `{ full_name?, phone?, avatar_url?, bio?, experience_years? }` | trả lại `/me` |
 | `PUT /skills` `{ category_ids: [...] }` | nhóm dịch vụ nhận làm (`worker_skills`), trả lại danh sách nhóm đã lưu. Nhóm admin đã tắt (hoặc không còn dịch vụ nào bật) không tính là nhóm đang nhận, lưu lần sau tự bị bỏ |
 | `POST /documents` `{ doc_type, file_url }` · `DELETE /documents/:id` | xem mục **Giấy tờ** bên dưới |
@@ -35,10 +35,10 @@
 
 | Method & path | Ghi chú |
 |---|---|
-| `GET /home` | `availability` (offline / online / busy), `review_state`, `blockers` (lý do chưa bật được), `today` / `week` (số đơn, thực nhận), `active_job`, `current_offer`, số thông báo chưa đọc |
+| `GET /home` | `availability` (offline / online / busy), `review_state`, `blockers` (lý do chưa bật được), `today` / `week` (số đơn, thực nhận), `active_job`, số thông báo chưa đọc. Lời mời lấy riêng ở `GET /offers/current` |
 | `PATCH /availability` `{ online, latitude?, longitude? }` | bật cần hồ sơ đã duyệt, SĐT, nhóm dịch vụ, vị trí mới; tắt thì lời mời đang giữ bị đóng. Đang làm đơn mà tắt = "không nhận đơn mới khi xong việc này" |
 | `PATCH /location` `{ latitude, longitude }` | app gửi 15 giây / lần khi đang nhận đơn hoặc đang làm đơn; đang làm đơn thì đẩy `worker:location` cho khách |
-| `GET /offers/current` | lời mời đang chờ (null nếu không có): đơn, khoảng cách, thực nhận dự kiến, giây còn lại. Không trả điểm phù hợp |
+| `GET /offers/current` | lời mời đang chờ (null nếu không có): đơn, khoảng cách, thực nhận dự kiến, giây còn lại |
 | `POST /offers/:offerId/accept` · `POST /offers/:offerId/reject` | ai nhận trước được đơn (409 nếu đã có thợ khác / hết giờ) |
 
 ### Đơn của tôi
@@ -60,7 +60,7 @@
 |---|---|
 | `GET /earnings/summary?period=today\|week\|month` | thực nhận, số đơn đã thanh toán, phí nền tảng, biểu đồ theo ngày |
 | `GET /earnings` | từng đơn đã được trả tiền |
-| `GET /wallet` | số dư, số rút được, mức rút tối thiểu, ngân hàng |
+| `GET /wallet` | số dư, mức rút tối thiểu, ngân hàng |
 | `GET /wallet/transactions?kind=all\|in\|out` | lịch sử ví, 3 tab Toàn bộ / Tiền vào / Tiền rút; dòng rút tiền kèm mã giao dịch |
 | `POST /wallet/withdrawals` `{ amount }` | rút tối thiểu 50.000đ, cần ngân hàng, không vượt số dư; trừ ví và thành công ngay (giả lập chuyển khoản, mã `SANDBOX-WD-...`), có thông báo "Rút tiền thành công" |
 | `GET /reviews?rating=` | đánh giá của khách + tổng hợp (trung bình, số lượt, phân bố sao) |

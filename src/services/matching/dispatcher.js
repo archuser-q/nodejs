@@ -1,9 +1,9 @@
 /**
- * Vòng điều phối chạy nền trong tiến trình API: cứ 2 giây chạy 1 nhịp.  [B]
+ * Vòng ghép thợ chạy nền trong backend: cứ 2 giây chạy 1 nhịp.
  *
  * Mỗi nhịp:
  *   1. expireOffers   lời mời quá 60 giây chưa trả lời -> hết hạn (đơn được xét lại ngay)
- *   2. runRound       xét các đơn đang chờ theo thứ tự đặt: Lọc -> Chấm điểm -> mời thợ điểm cao nhất còn rảnh
+ *   2. runRound       xét các đơn đang chờ theo thứ tự đặt: lọc -> chấm điểm -> mời thợ điểm cao nhất còn rảnh
  *   3. cancelOverdue  đơn chờ quá 15 phút mà chưa có thợ nhận -> huỷ, báo khách
  * Nhịp sau chỉ bắt đầu khi nhịp trước xong, nên các bước không chạy chồng lên nhau.
  */

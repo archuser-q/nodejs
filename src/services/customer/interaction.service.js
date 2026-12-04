@@ -5,10 +5,10 @@ import { AppError } from '../../utils/AppError.js';
 import { emitToUser } from '../../realtime/socket.js';
 import { CHAT_STATUSES, getOwnedOrder, withTransaction } from './common.js';
 import { emitOrderUpdated, notify } from '../shared/notify.service.js';
-import { recordPaidOrder } from '../worker/finance.service.js'; // [B] ví thợ + hoa hồng khi đơn được thanh toán
+import { recordPaidOrder } from '../worker/finance.service.js'; // cộng tiền vào ví thợ khi đơn được thanh toán
 
 const money = (n) => `${Number(n).toLocaleString('vi-VN')}đ`;
-const PAYMENT_LABEL = { momo: 'MoMo', vnpay: 'VNPay' }; // [B]
+const PAYMENT_LABEL = { momo: 'MoMo', vnpay: 'VNPay' };
 
 // ── Chat ────────────────────────────────────────────────────────────────────
 
@@ -37,7 +37,7 @@ export const listMessages = async (userId, orderId, { beforeId, limit }) => {
   return rows;
 };
 
-/** Gửi tin nhắn — dùng chung cho khách và thợ (senderId là người gửi). [B] thêm imageUrl (tuỳ chọn) cho ảnh trong chat */
+/** Gửi tin nhắn, dùng chung cho khách và thợ (senderId là người gửi); imageUrl: ảnh gửi kèm (không bắt buộc) */
 export const sendMessage = async (senderId, orderId, content, imageUrl = null) => {
   const { rows: found } = await q(
     'SELECT id, code, status, customer_id, worker_id FROM orders WHERE id = $1 AND (customer_id = $2 OR worker_id = $2)',
@@ -95,7 +95,7 @@ export const createPayment = async (customerId, orderId, method) => {
       [orderId],
     );
     if (existing.some((p) => p.status === 'success')) throw new AppError(409, 'Đơn này đã được thanh toán');
-    // Lần thanh toán ví trước chưa xong => huỷ để tạo lần mới ([B] kể cả bản ghi tiền mặt cũ, nền tảng không nhận tiền mặt)
+    // Lần thanh toán trước chưa xong thì bỏ để tạo lần mới
     await sql(db, "UPDATE payments SET status = 'failed' WHERE order_id = $1 AND status = 'pending'", [orderId]);
 
     const amount = o.final_price ?? Number(o.estimated_price) + Number(o.extra_amount);
@@ -136,7 +136,7 @@ export const settlePayment = (paymentId) =>
        RETURNING id, code, status, customer_id, worker_id`,
       [payment.order_id, payment.amount],
     );
-    // [B] Chốt hoa hồng + cộng phần thực nhận vào ví thợ trong cùng transaction (idempotent)
+    // Chốt phí nền tảng + cộng phần thực nhận vào ví thợ trong cùng transaction (gọi lại cũng chỉ ghi 1 lần)
     const earning = await recordPaidOrder(db, payment.order_id);
     return { payment, order: ord[0], earning };
   }).then(async ({ payment, order, earning }) => {
@@ -148,7 +148,7 @@ export const settlePayment = (paymentId) =>
       data: { order_id: order.id, payment_id: payment.id },
     });
     if (order.worker_id) {
-      // [B] Báo thợ số tiền thực nhận đã vào ví (app thợ hiện thông báo nổi ngay khi đang mở)
+      // Báo thợ số tiền thực nhận đã vào ví
       const via = PAYMENT_LABEL[payment.method] ?? payment.method;
       await notify(order.worker_id, {
         title: 'Khách đã thanh toán',
@@ -204,7 +204,7 @@ export const createReview = async (customerId, orderId, rating, comment) => {
        VALUES ($1, $2, $3, $4, $5) RETURNING id, rating, comment, created_at`,
       [orderId, customerId, o.worker_id, rating, comment],
     );
-    // Số sao trung bình + số lượt đánh giá (hiển thị; bộ ghép cặp dùng 2 cột này trong tiêu chí "Tin cậy")
+    // Cập nhật số sao trung bình + số lượt đánh giá của thợ
     await sql(
       db,
       `UPDATE workers SET
@@ -240,60 +240,6 @@ export const listMyReviews = async (customerId, { pageSize, offset }) => {
     [customerId, pageSize, offset],
   );
   return { items: rows.map(({ total, ...r }) => r), total: rows[0]?.total ?? 0 };
-};
-
-// ── Khiếu nại / bảo hành ────────────────────────────────────────────────────
-
-const COMPLAINT_FIELDS = 'id, order_id, type, title, content, status, resolution, created_at, resolved_at';
-
-export const createComplaint = async (customerId, orderId, title, content) => {
-  const o = await getOwnedOrder(pool, orderId, customerId);
-  if (!o.worker_id || o.status === 'cancelled') {
-    throw new AppError(400, 'Chỉ khiếu nại được đơn đã có thợ nhận');
-  }
-  const { rows } = await q(
-    `INSERT INTO complaints (order_id, customer_id, type, title, content)
-     VALUES ($1, $2, 'complaint', $3, $4) RETURNING ${COMPLAINT_FIELDS}`,
-    [orderId, customerId, title, content],
-  );
-  return rows[0];
-};
-
-export const claimWarranty = async (customerId, orderId, content) => {
-  const result = await withTransaction(async (db) => {
-    const o = await getOwnedOrder(db, orderId, customerId, true);
-    if (o.status !== 'completed' || !o.warranty_until) throw new AppError(400, 'Đơn này không có bảo hành');
-    if (new Date(o.warranty_until) <= new Date()) throw new AppError(400, 'Đơn đã hết thời hạn bảo hành');
-
-    const { rows: open } = await sql(
-      db,
-      `SELECT 1 FROM complaints WHERE order_id = $1 AND type = 'warranty' AND status IN ('open', 'processing')`,
-      [orderId],
-    );
-    if (open.length) throw new AppError(409, 'Yêu cầu bảo hành trước đó đang được xử lý');
-
-    const { rows } = await sql(
-      db,
-      `INSERT INTO complaints (order_id, customer_id, type, title, content)
-       VALUES ($1, $2, 'warranty', $3, $4) RETURNING ${COMPLAINT_FIELDS}`,
-      [orderId, customerId, `Yêu cầu bảo hành đơn ${o.code}`, content],
-    );
-    return { order: o, complaint: rows[0] };
-  });
-  // [B] Bảo hành do admin xử lý ở trang Khiếu nại, app thợ không có phần bảo hành nên không báo cho thợ
-  return result.complaint;
-};
-
-export const listMyComplaints = async (customerId) => {
-  const { rows } = await q(
-    `SELECT c.id, c.order_id, o.code AS order_code, c.type, c.title, c.content, c.status, c.resolution,
-            c.created_at, c.resolved_at
-     FROM complaints c JOIN orders o ON o.id = c.order_id
-     WHERE c.customer_id = $1
-     ORDER BY c.created_at DESC LIMIT 100`,
-    [customerId],
-  );
-  return rows;
 };
 
 // ── Hồ sơ công khai của thợ ─────────────────────────────────────────────────

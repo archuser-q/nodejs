@@ -1,5 +1,5 @@
 /**
- * Xoá sạch CSDL (theo DATABASE_URL trong .env) rồi tạo lại từ file schema + nạp dữ liệu demo.  [B]
+ * Xoá sạch CSDL (theo DATABASE_URL trong .env) rồi tạo lại từ file schema + nạp dữ liệu demo.
  *   npm run db:reset
  * Dùng khi đổi sang bản có migration đã gộp (17/11/2026) hoặc muốn làm lại dữ liệu demo từ đầu.
  * KHÔNG chạy trên CSDL thật đang dùng: mọi dữ liệu sẽ mất.

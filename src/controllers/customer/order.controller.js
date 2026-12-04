@@ -6,7 +6,7 @@ import { assertId, pagination } from '../../services/customer/common.js';
 import * as v from '../../utils/validate.js';
 
 const GROUPS = ['active', 'completed', 'cancelled'];
-// [B] Nền tảng không nhận tiền mặt: mọi đơn trả qua cổng thanh toán để thu hoa hồng và trả thợ minh bạch
+// Không nhận tiền mặt: khách trả qua MoMo hoặc VNPay
 const METHODS = ['momo', 'vnpay'];
 
 const text = (v, { label, max, required = true }) => {
@@ -77,7 +77,7 @@ export const listMessages = async (req, res) => {
   res.json(await interaction.listMessages(req.user.id, assertId(req.params.id), { beforeId, limit }));
 };
 
-/** POST /orders/:id/messages { content?, image_url? } — gửi chữ, ảnh hoặc cả hai */
+/** POST /orders/:id/messages { content?, image_url? }: gửi chữ, ảnh hoặc cả hai */
 export const sendMessage = async (req, res) => {
   const b = req.body ?? {};
   const content = text(b.content, { label: 'nội dung', max: 1000, required: false });
@@ -94,7 +94,6 @@ export const markMessagesRead = async (req, res) => {
 
 export const createPayment = async (req, res) => {
   const method = req.body?.method;
-  if (method === 'cash') throw new AppError(400, 'Thợ Nhanh không nhận tiền mặt, vui lòng thanh toán qua MoMo hoặc VNPay'); // [B]
   if (!METHODS.includes(method)) throw new AppError(400, 'Phương thức thanh toán không hợp lệ');
   res.status(201).json(await interaction.createPayment(req.user.id, assertId(req.params.id), method));
 };
@@ -109,7 +108,7 @@ export const listPayments = async (req, res) => {
   res.json({ ...result, page: p.page, pageSize: p.pageSize });
 };
 
-// ── Đánh giá / khiếu nại / bảo hành ─────────────────────────────────────────
+// ── Đánh giá ────────────────────────────────────────────────────────────────
 
 export const createReview = async (req, res) => {
   const rating = Number(req.body?.rating);
@@ -122,21 +121,6 @@ export const listReviews = async (req, res) => {
   const p = pagination(req.query, 20);
   const result = await interaction.listMyReviews(req.user.id, p);
   res.json({ ...result, page: p.page, pageSize: p.pageSize });
-};
-
-export const createComplaint = async (req, res) => {
-  const title = text(req.body?.title, { label: 'tiêu đề', max: 200 });
-  const content = text(req.body?.content, { label: 'nội dung', max: 2000 });
-  res.status(201).json(await interaction.createComplaint(req.user.id, assertId(req.params.id), title, content));
-};
-
-export const claimWarranty = async (req, res) => {
-  const content = text(req.body?.content, { label: 'mô tả lỗi', max: 2000 });
-  res.status(201).json(await interaction.claimWarranty(req.user.id, assertId(req.params.id), content));
-};
-
-export const listComplaints = async (req, res) => {
-  res.json(await interaction.listMyComplaints(req.user.id));
 };
 
 export const workerProfile = async (req, res) => {

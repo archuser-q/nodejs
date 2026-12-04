@@ -1,5 +1,5 @@
 /**
- * App thợ: ví, thu nhập theo ngày / tuần / tháng, rút tiền, đánh giá của khách.  [B]
+ * App thợ: ví, thu nhập theo ngày / tuần / tháng, rút tiền, đánh giá của khách.
  *
  * Không nhận tiền mặt: khách trả qua MoMo / VNPay -> nền tảng giữ tiền -> ví thợ cộng phần thực nhận
  * (tổng tiền − 15 % phí) -> thợ rút về ngân hàng: trừ ví và báo thành công ngay (giả lập chuyển khoản,
@@ -20,9 +20,7 @@ const PAYMENT_LABEL = { momo: 'MoMo', vnpay: 'VNPay' };
 const WEEKDAY_SHORT = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
 const PERIOD_LABEL = { today: 'Hôm nay', week: 'Tuần này', month: 'Tháng này' };
 
-// ═════════════════════════════════════════════════════════════════════════
-// Sổ ví
-// ═════════════════════════════════════════════════════════════════════════
+// ── Sổ ví ─────────────────────────────────────────────────────────────────────
 
 /** Ghi 1 biến động ví (khoá dòng thợ để số dư không lệch khi 2 giao dịch cùng lúc). Đơn đã ghi loại này rồi thì bỏ qua. */
 export async function addWalletTxn(db, { workerId, type, amount, orderId = null, withdrawalId = null, note, at = null }) {
@@ -76,9 +74,7 @@ export async function recordPaidOrder(db, orderId) {
   });
 }
 
-// ═════════════════════════════════════════════════════════════════════════
-// Thu nhập
-// ═════════════════════════════════════════════════════════════════════════
+// ── Thu nhập ──────────────────────────────────────────────────────────────────
 
 /** Các đơn đã thanh toán của thợ trong [start, end): gross = tiền khách trả, net = gross - hoa hồng */
 async function earningRows(workerId, start, end) {
@@ -184,12 +180,9 @@ export async function earningsHistory(workerId, { pageSize, offset }) {
   };
 }
 
-// ═════════════════════════════════════════════════════════════════════════
-// Ví & rút tiền
-// ═════════════════════════════════════════════════════════════════════════
+// ── Ví & rút tiền ─────────────────────────────────────────────────────────────
 
-const WD_FIELDS = `id, amount, bank_name, account_number, account_holder, status, transaction_code, note,
-                   created_at, processed_at`;
+const WD_FIELDS = 'id, amount, bank_name, account_number, account_holder, transaction_code, created_at';
 
 /** Tài khoản ngân hàng của thợ (lưu ngay trong bảng workers); chưa liên kết thì trả null */
 export async function getBank(db, workerId) {
@@ -211,7 +204,6 @@ export async function wallet(workerId) {
   const balance = w[0]?.wallet_balance ?? 0;
   return {
     balance,
-    available_for_withdrawal: Math.max(0, balance),
     min_withdrawal: settings.minWithdrawal,
     bank_account: bank,
   };
@@ -251,8 +243,8 @@ export async function createWithdrawal(workerId, amount) {
 
     const { rows } = await sql(
       db,
-      `INSERT INTO worker_withdrawals (worker_id, amount, bank_name, account_number, account_holder, status, transaction_code, processed_at)
-       VALUES ($1, $2, $3, $4, $5, 'completed', $6, NOW()) RETURNING ${WD_FIELDS}`,
+      `INSERT INTO worker_withdrawals (worker_id, amount, bank_name, account_number, account_holder, transaction_code)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${WD_FIELDS}`,
       [workerId, amount, bank.bank_name, bank.account_number, bank.account_holder, `SANDBOX-WD-${crypto.randomBytes(5).toString('hex').toUpperCase()}`],
     );
     const wd = rows[0];
@@ -274,7 +266,7 @@ export async function createWithdrawal(workerId, amount) {
 export async function listAllWithdrawals({ pageSize, offset }) {
   const { rows } = await q(
     `SELECT wd.id, wd.worker_id, u.full_name AS worker_name, u.phone AS worker_phone, wd.amount, wd.bank_name,
-            wd.account_number, wd.account_holder, wd.status, wd.transaction_code, wd.created_at, wd.processed_at,
+            wd.account_number, wd.account_holder, wd.transaction_code, wd.created_at,
             COUNT(*) OVER()::int AS total
      FROM worker_withdrawals wd JOIN users u ON u.id = wd.worker_id
      ORDER BY wd.created_at DESC, wd.id DESC LIMIT $1 OFFSET $2`,
@@ -283,15 +275,13 @@ export async function listAllWithdrawals({ pageSize, offset }) {
   return { items: rows.map(({ total, ...w }) => w), total: rows[0]?.total ?? 0 };
 }
 
-// ═════════════════════════════════════════════════════════════════════════
-// Đánh giá của khách
-// ═════════════════════════════════════════════════════════════════════════
+// ── Đánh giá của khách ────────────────────────────────────────────────────────
 
 export async function reviews(workerId, rating, { pageSize, offset }) {
   const [{ rows: dist }, { rows }] = await Promise.all([
     q('SELECT rating, COUNT(*)::int AS n FROM reviews WHERE worker_id = $1 GROUP BY rating', [workerId]),
     q(
-      `SELECT r.id, r.order_id, o.code, r.rating, r.comment, r.image_urls, u.full_name AS customer_name,
+      `SELECT r.id, r.order_id, o.code, r.rating, r.comment, u.full_name AS customer_name,
               s.name AS service_name, r.created_at, COUNT(*) OVER()::int AS total
        FROM reviews r
        JOIN users u ON u.id = r.customer_id

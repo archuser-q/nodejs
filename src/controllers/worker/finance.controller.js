@@ -1,4 +1,4 @@
-/** App thợ: thu nhập, ví, rút tiền, đánh giá.  [B] */
+/** App thợ: thu nhập, ví, rút tiền, đánh giá. */
 import * as finance from '../../services/worker/finance.service.js';
 import * as v from '../../utils/validate.js';
 

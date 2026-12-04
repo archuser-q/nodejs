@@ -1,10 +1,9 @@
-import { q as query, sql } from '../../config/db.js';
+import { q as query } from '../../config/db.js';
 import { emitToUser } from '../../realtime/socket.js';
-import { sendPush } from './push.service.js'; // [B] thông báo đẩy Expo (tắt mặc định, PUSH_ENABLED)
 
 /**
- * Tạo thông báo + đẩy realtime. Gọi SAU khi transaction đã COMMIT.
- * type: order | quote | chat | payment | review | complaint | warranty | offer
+ * Lưu 1 thông báo vào bảng notifications rồi gửi ngay qua Socket.IO. Gọi SAU khi transaction đã lưu xong.
+ * type: order | offer | quote | chat | payment | review | verification | worker_verification
  */
 export const notify = async (userId, { title, body = null, type, data = null }) => {
   const { rows } = await query(
@@ -14,7 +13,6 @@ export const notify = async (userId, { title, body = null, type, data = null }) 
     [userId, title, body, type, data],
   );
   emitToUser(userId, 'notification:new', rows[0]);
-  sendPush(userId, rows[0]); // không await: push chậm không làm chậm API
   return rows[0];
 };
 

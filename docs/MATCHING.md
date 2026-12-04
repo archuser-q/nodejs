@@ -1,16 +1,17 @@
-# Thuật toán ghép cặp thợ – đơn  [B]
+# Ghép thợ cho đơn
 
-Hệ thống có **1 cách ghép duy nhất**, thông số **cố định trong code** (không có trang cấu hình):
-cứ mỗi 2 giây, xét các đơn đang chờ thợ **theo thứ tự đặt** (đặt trước xét trước); mỗi đơn mời **thợ có "điểm phù hợp"
-cao nhất còn rảnh**.
+Ghép thợ chạy ngầm ở backend, thông số cố định trong code; app thợ, app khách và web quản trị không hiện điểm hay thứ tự
+của thợ. Cứ mỗi 2 giây, xét các đơn đang chờ thợ **theo thứ tự đặt** (đặt trước xét trước); mỗi đơn mời **thợ có
+"điểm phù hợp" cao nhất còn rảnh**.
 
 ```
 khách đặt đơn (status 'matching') ──> mỗi 2 giây: Lọc -> Chấm điểm -> Chọn thợ (đơn đặt trước xét trước)
         ^                                                        │
         │                                          gửi lời mời cho 1 thợ / đơn, chờ 60 giây
         │                                                        v
-        └── thợ Bỏ qua / hết 60 giây (không mời lại thợ đó) ── thợ Nhận -> đơn 'accepted'
+        └── thợ Bỏ qua / hết 60 giây / nhận rồi huỷ khi chưa tới nơi (không mời lại thợ đó) ── thợ Nhận -> 'accepted'
 chờ quá 15 phút mà chưa ai nhận -> hệ thống huỷ đơn, báo khách
+thợ huỷ khi đã tới nơi -> đơn huỷ luôn, khách đặt lại; đang sửa thì không huỷ được
 ```
 
 **Hàng đợi** chính là các đơn `status = 'matching'` chưa có thợ và không còn lời mời nào đang chờ trả lời.
@@ -24,7 +25,7 @@ Không có bảng hàng đợi riêng.
 - Vị trí cũ hơn 10 phút (`LOCATION_MAX_AGE_MINUTES`) thì không được ghép.
 - Địa chỉ khách lấy từ sổ địa chỉ lúc đặt, chép vào `orders.location`.
 
-## 2. Bước 1 — Lọc
+## 2. Bước 1: Lọc
 
 `services/matching/candidate.js`: **1 câu SQL** (PostGIS). Thợ được xét cho 1 đơn khi:
 
@@ -42,9 +43,9 @@ Câu SQL trả luôn các số liệu để chấm điểm: khoảng cách, số
 và số lời mời
 30 ngày gần nhất chia 3 loại: **giữ** (nhận và không tự huỷ), **tự huỷ** (nhận rồi huỷ), **bỏ lỡ** (bỏ qua / hết giờ).
 
-## 3. Bước 2 — Chấm điểm phù hợp
+## 3. Bước 2: Chấm điểm phù hợp
 
-`algorithms/scoring.js` (thuần, không đụng CSDL). Mỗi cặp thợ – đơn có điểm **S trong khoảng [0, 1]**:
+`algorithms/scoring.js` (chỉ tính toán, không đụng CSDL). Mỗi cặp thợ – đơn có điểm **S trong khoảng [0, 1]**:
 
 ```
 S = 0,35·Khoảng cách + 0,30·Tin cậy + 0,15·Kinh nghiệm + 0,10·Nhận đơn + 0,10·Đơn hôm nay
@@ -61,18 +62,15 @@ S = 0,35·Khoảng cách + 0,30·Tin cậy + 0,15·Kinh nghiệm + 0,10·Nhận 
 với `R̄ = (5 × 4 + tổng số sao) / (5 + số lượt)` và `Làm trọn = (giữ + 3) / (giữ + tự huỷ + 3)`, các số lời mời tính
 trong 30 ngày gần nhất.
 
-- **Điểm tin cậy** gộp 2 thứ: khách chấm thợ bao nhiêu sao (60 %) và thợ có giữ lời sau khi nhận đơn không (40 %).
-  Điểm này **chỉ dùng trong backend để xếp thợ**, app thợ không hiển thị (giống các app gọi xe / gọi thợ thật).
-  App thợ chỉ hiện số sao, số đơn hoàn thành và tỷ lệ huỷ đơn (số thật, 30 ngày).
-- **Kinh nghiệm lấy từ dữ liệu hệ thống, không lấy số năm thợ tự khai.** Số năm tự khai ai cũng sửa được; số đơn đã làm
-  xong do hệ thống ghi nên không khai khống được. Đếm theo **đúng nhóm dịch vụ** của đơn (thợ làm 30 đơn sửa điện chưa chắc
-  giỏi đi dây tủ điện), giống TaskRabbit cho khách xem "số việc thợ đã làm trong đúng hạng mục". Làm đủ 20 đơn cùng nhóm là
-  đủ điểm, để thợ cũ không giữ lợi thế mãi. Số năm tự khai vẫn hiện cho khách như phần tự giới thiệu.
+- **Tin cậy** gộp 2 thứ: khách chấm thợ bao nhiêu sao (60 %) và thợ có giữ lời sau khi nhận đơn không (40 %).
+  Chỉ dùng trong backend để chọn thợ. App thợ chỉ hiện số sao, số đơn hoàn thành và tỷ lệ huỷ đơn (30 ngày).
+- **Kinh nghiệm lấy từ dữ liệu hệ thống, không lấy số năm thợ tự khai**: đếm số đơn đã hoàn thành **cùng nhóm dịch vụ**
+  với đơn. Làm đủ 20 đơn cùng nhóm là đủ điểm. Số năm tự khai chỉ để khách tham khảo.
 - **Làm mượt số sao:** coi như thợ nào cũng có sẵn 5 lượt đánh giá 4 sao. Thợ mới 1 lượt 5★ → 4,17★, không vượt
   thợ cũ 100 lượt trung bình 4,8★ (→ 4,76★). Thợ chưa có đánh giá tính như 4★.
 - **Làm mượt tỷ lệ:** cộng 3 lần "ảo" vào cả Làm trọn lẫn Nhận đơn; thợ mới bỏ lỡ hay huỷ 1 lần còn 0,75 chứ không về 0.
 - Lời mời `accepted` = giữ, `cancelled` = tự huỷ, `rejected` / `expired` = bỏ lỡ.
-- **Xếp hạng:** điểm giảm dần; bằng điểm thì thợ gần hơn đứng trước, rồi id nhỏ hơn. Mỗi thợ có `rank` (1 = cao nhất).
+- **Sắp xếp:** điểm giảm dần; bằng điểm thì thợ gần hơn đứng trước, rồi id nhỏ hơn.
 
 **Ví dụ** (cũng là bài kiểm thử trong `test/algorithms.test.js`): thợ cách 2 km, 4,8★ / 25 lượt, đã làm xong 10 đơn cùng
 nhóm (Kinh nghiệm `10 / 20 = 0,5`), 30 ngày qua nhận 5 lời mời (4 làm trọn, 1 tự huỷ) và bỏ lỡ 2, hôm nay đã làm 1 đơn.
@@ -81,7 +79,7 @@ nhóm (Kinh nghiệm `10 / 20 = 0,5`), 30 ngày qua nhận 5 lời mời (4 làm
 - Tin cậy `0,6 × 0,933 + 0,4 × 0,875 = 0,91`; Nhận đơn `(5 + 3) / (7 + 3) = 0,8`
 - `S = 0,35·0,8 + 0,30·0,91 + 0,15·0,5 + 0,10·0,8 + 0,10·0,8 = 0,788`
 
-## 4. Bước 3 — Chọn thợ: đơn đặt trước xét trước
+## 4. Bước 3: Chọn thợ, đơn đặt trước xét trước
 
 `runRound` trong `services/matching/dispatch.service.js`:
 
@@ -91,10 +89,7 @@ nhóm (Kinh nghiệm `10 / 20 = 0,5`), 30 ngày qua nhận 5 lời mời (4 làm
 
 Ví dụ: K1 đặt trước K2, cả hai cùng hợp T1 nhất → K1 được mời T1, K2 được mời thợ cao điểm tiếp theo (T2).
 
-**Vì sao đơn đặt trước được chọn trước?** Công bằng với khách (ai đặt trước được phục vụ trước) và dễ kiểm tra.
-Hai đơn cùng tranh một thợ trong cùng 2 giây là ít gặp ở quy mô đồ án.
-**Hướng phát triển:** khi lượng đơn lớn, gom các đơn trong một nhịp và chia bằng thuật toán Hungarian (bài toán phân công)
-để tổng điểm phù hợp của cả nhóm đơn cao nhất.
+Đơn đặt trước được chọn trước để ai đặt trước được phục vụ trước.
 
 ## 5. Vòng đời lời mời (`order_offers.status`)
 
@@ -116,9 +111,9 @@ Hai đơn cùng tranh một thợ trong cùng 2 giây là ít gặp ở quy mô 
 `services/matching/dispatcher.js`: chạy trong tiến trình API, nhịp sau chỉ bắt đầu khi nhịp trước xong.
 Mỗi nhịp 2 giây:
 
-1. `expireOffers` — lời mời quá 60 giây → `expired`
-2. `runRound` — Lọc → Chấm điểm → chọn thợ (đơn đặt trước xét trước) → gửi lời mời (`offer:new` qua Socket.IO + thông báo)
-3. `cancelOverdue` — đơn chờ quá 15 phút (tính từ lần gần nhất chuyển sang `matching`) → huỷ, báo khách
+1. `expireOffers`: lời mời quá 60 giây → `expired`
+2. `runRound`: Lọc → Chấm điểm → chọn thợ (đơn đặt trước xét trước) → gửi lời mời (`offer:new` qua Socket.IO + thông báo)
+3. `cancelOverdue`: đơn chờ quá 15 phút (tính từ lần gần nhất chuyển sang `matching`) → huỷ, báo khách
 
 ## 7. Thông số (sửa trong code)
 

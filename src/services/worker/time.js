@@ -1,4 +1,4 @@
-/** Mốc thời gian theo giờ Việt Nam (UTC+7, không có giờ mùa hè) cho thống kê thu nhập.  [B] */
+/** Mốc thời gian theo giờ Việt Nam (UTC+7, không có giờ mùa hè) cho thống kê thu nhập. */
 const VN = 7 * 3600_000;
 const DAY = 86_400_000;
 

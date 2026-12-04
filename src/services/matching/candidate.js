@@ -1,10 +1,10 @@
 /**
- * Bước 1 của ghép cặp: lọc thợ có thể nhận 1 đơn — đúng 1 câu SQL (PostGIS).  [B]
+ * Bước 1 của ghép cặp: lọc thợ có thể nhận 1 đơn bằng 1 câu SQL (PostGIS).
  *
  * Thợ được xét khi:
  *   - hồ sơ đã duyệt, tài khoản hoạt động, đang bật nhận đơn
  *   - làm đúng nhóm dịch vụ của đơn (worker_skills)
- *   - cách nhà khách không quá 10 km (ST_DWithin, dùng chỉ mục GiST) và vị trí gửi lên trong 10 phút gần đây
+ *   - cách nhà khách không quá 10 km (ST_DWithin) và vị trí gửi lên trong 10 phút gần đây
  *   - không bận (không có đơn chưa xong), không đang giữ lời mời khác, chưa từng được mời đơn này
  * Trả kèm số liệu để chấm điểm ở bước 2 (algorithms/scoring.js).
  */

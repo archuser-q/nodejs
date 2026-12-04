@@ -8,7 +8,7 @@ import cookieParser from 'cookie-parser'
 import {env} from './config/env.js'
 import routes from './routes/admin/index.js'
 import customerRoutes from './routes/customer/index.js'
-// [B] App thợ + tải ảnh dùng chung
+// App thợ + tải ảnh dùng chung
 import workerRoutes from './routes/worker/index.js'
 import uploadRoutes, { MEDIA_ROOT } from './routes/upload.routes.js'
 

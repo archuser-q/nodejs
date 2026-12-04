@@ -15,8 +15,8 @@ const numberTypes = {
         NUMERIC_OIDS.has(oid) ? (v) => (v === null ? null : Number(v)) : pg.types.getTypeParser(oid, format),
 }
 
-/** sql(db, text, params) — db là pool hoặc client trong transaction */
+/** sql(db, text, params): db là pool hoặc client trong transaction */
 export const sql = (db, text, params) => db.query({ text, values: params, types: numberTypes })
 
-/** q(text, params) — chạy trên pool */
+/** q(text, params): chạy trên pool */
 export const q = (text, params) => sql(pool, text, params)

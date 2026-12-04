@@ -3,7 +3,7 @@ TÓM TẮT FILE account.controller.js: chứa các controller về tài khoản 
 Hàm nào cũng cùng khuôn: nhận dữ liệu từ app -> kiểm tra dữ liệu xem có hợp lệ -> giao cho service, rồi nhận kết quả từ service gửi về app.
 Chỉ cần hiểu kỹ hàm register (Đăng ký). Các hàm khác đọc dòng chú thích để biết dùng cho chức năng nào.
 */
-/** App thợ: đăng nhập, hồ sơ, giấy tờ, ngân hàng, bật/tắt nhận đơn, vị trí, trang chủ, danh mục, thông báo.  [B] */
+/** App thợ: đăng nhập, hồ sơ, giấy tờ, ngân hàng, bật/tắt nhận đơn, vị trí, trang chủ, danh mục, thông báo. */
 import * as auth from '../../services/worker/auth.service.js'; //auth = file services/worker/auth.service.js (auth.register ở hàm register bên dưới là hàm trong file đó)
 import * as profile from '../../services/worker/profile.service.js';
 import * as jobs from '../../services/worker/job.service.js';
@@ -17,7 +17,7 @@ const body = (req) => req.body ?? {}; //lấy dữ liệu app gửi lên (req.bo
 
 // ── Đăng nhập ───────────────────────────────────────────────────────────────
 
-// ===== ĐĂNG KÝ (RegisterScreen) — hàm mẫu, mọi hàm khác cùng khuôn =====
+// ===== ĐĂNG KÝ (RegisterScreen): hàm mẫu, mọi hàm khác cùng khuôn =====
 export const register = async (req, res) => { //req = yêu cầu app gửi lên, res = câu trả lời gửi về app
   const b = body(req); //1. NHẬN dữ liệu từ app (họ tên, email, mật khẩu)
   const result = await auth.register({ //3. GIAO cho service (auth.register) và chờ, service xong thì NHẬN kết quả vào result (token + thông tin thợ)
@@ -87,10 +87,13 @@ export const setSkills = async (req, res) => { //Chọn nhóm dịch vụ nhận
 
 //Giấy tờ (CCCD, chứng chỉ…): thêm ảnh / xoá ảnh
 export const addDocument = async (req, res) => {
-  const b = body(req);
-  const docType = v.oneOf(b.doc_type, profile.DOC_TYPES, 'loại giấy tờ');
+  const b = body(req); //lấy dữ liệu app gửi lên, VD { doc_type: 'id_card_front', file_url: 'http://.../media/2026/12/9f3c...e1.jpg' }
+  //doc_type phải là 1 trong 4 loại: id_card_front (CCCD mặt trước), id_card_back (mặt sau), portrait (chân dung), certificate (chứng chỉ); sai thì báo lỗi
+  const docType = v.oneOf(b.doc_type, profile.DOC_TYPES, 'loại giấy tờ'); //Dòng này kiểm tra loại giấy tờ app gửi lên có nằm trong danh sách cho phép không, chỉ để phòng trường hợp yêu cầu không đi qua app
+  //v.url: file_url phải dài 5–500 ký tự và bắt đầu bằng http:// hoặc https://, sai thì báo "Đường dẫn ảnh không hợp lệ"
+  //hợp lệ thì gọi hàm addDocument trong services/worker/profile.service.js, kèm id thợ đang đăng nhập (req.user.id)
   const { document, message } = await profile.addDocument(req.user.id, docType, v.url(b.file_url));
-  res.status(201).json({ ...document, message });
+  res.status(201).json({ ...document, message }); //201 = tạo mới thành công; gửi về app ảnh vừa lưu + câu "Đã tải lên CCCD mặt trước"
 };
 
 export const deleteDocument = async (req, res) => {
@@ -99,6 +102,8 @@ export const deleteDocument = async (req, res) => {
 };
 
 //Bấm "Gửi hồ sơ" cho admin duyệt
+//gọi hàm submitVerification trong services/worker/profile.service.js, đưa vào id thợ đang bấm nút (req.user.id) để biết nộp hồ sơ của ai
+//service làm xong trả về hồ sơ mới -> res.json gửi hồ sơ đó về app
 export const submitVerification = async (req, res) => res.json(await profile.submitVerification(req.user.id));
 
 //Lưu tài khoản ngân hàng nhận tiền rút
@@ -124,13 +129,13 @@ const coords = (b, required) => { //kiểm tra vĩ độ, kinh độ app gửi l
 };
 
 export const home = async (req, res) => { //Trang chủ
-  res.json(await profile.home(req.user.id, { currentOffer: jobs.currentOffer, jobItems: jobs.jobItems }));
+  res.json(await profile.home(req.user.id, { jobItems: jobs.jobItems }));
 };
 
 export const setAvailability = async (req, res) => { //Bật / tắt nhận đơn
-  const b = body(req);
-  if (typeof b.online !== 'boolean') throw new AppError(400, 'Thiếu trạng thái bật/tắt nhận đơn');
-  res.json(await profile.setAvailability(req.user.id, b.online, coords(b, false)));
+  const b = body(req); //lấy dữ liệu app gửi lên: { online, latitude, longitude } (dùng ở 2 dòng dưới)
+  if (typeof b.online !== 'boolean') throw new AppError(400, 'Thiếu trạng thái bật/tắt nhận đơn'); //online không phải true/false -> báo lỗi (Demo không gặp: app luôn gửi true/false)
+  res.json(await profile.setAvailability(req.user.id, b.online, coords(b, false))); //gọi hàm setAvailability trong profile.service.js với: id thợ (lấy từ token), bật/tắt, toạ độ (hàm coords ở trên kiểm tra toạ độ; tắt thì không có -> null) · rồi trả kết quả về app
 };
 
 export const updateLocation = async (req, res) => { //App gửi vị trí mới của thợ

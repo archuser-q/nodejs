@@ -1,4 +1,4 @@
-/** Gửi email (mã đặt lại mật khẩu). Chưa cấu hình SMTP thì chỉ ghi ra log.  [B] */
+/** Gửi email (mã đặt lại mật khẩu). Chưa cấu hình SMTP thì chỉ ghi ra log. */
 import nodemailer from 'nodemailer';
 import { settings } from '../../config/settings.js';
 

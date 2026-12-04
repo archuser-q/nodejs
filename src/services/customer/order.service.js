@@ -3,7 +3,7 @@ import { AppError } from '../../utils/AppError.js';
 import {
   ACTIVE_STATUSES, CANCELLABLE_STATUSES, addHistory, getOwnedOrder, withTransaction,
 } from './common.js';
-import { MAX_WAIT_MINUTES, closeOrderOffers } from '../matching/dispatch.service.js'; // [B]
+import { MAX_WAIT_MINUTES, closeOrderOffers } from '../matching/dispatch.service.js';
 import { emitOrderUpdated, notify } from '../shared/notify.service.js';
 import { emitToUser } from '../../realtime/socket.js';
 
@@ -20,7 +20,6 @@ const ORDER_SELECT = `
          o.estimated_price, o.extra_amount, o.final_price,
          COALESCE(o.final_price, o.estimated_price + o.extra_amount) AS total_amount,
          o.created_at, o.accepted_at, o.started_at, o.completed_at, o.cancelled_at, o.cancel_reason,
-         o.warranty_until,
          EXISTS (SELECT 1 FROM reviews r WHERE r.order_id = o.id) AS has_review,
          ${WORKER_BRIEF}
   FROM orders o
@@ -61,7 +60,7 @@ export const createOrder = async (customerId, { serviceId, addressId, descriptio
     );
     if (active[0].n >= 5) throw new AppError(400, 'Bạn đang có quá nhiều đơn chưa hoàn thành');
 
-    // [B] Trả tiền qua app sau khi thợ làm xong: còn đơn hoàn thành chưa thanh toán thì chưa đặt đơn mới
+    // Trả tiền qua app sau khi thợ làm xong: còn đơn hoàn thành chưa thanh toán thì chưa đặt đơn mới
     const { rows: unpaid } = await sql(
       db,
       `SELECT o.code FROM orders o
@@ -74,7 +73,7 @@ export const createOrder = async (customerId, { serviceId, addressId, descriptio
       throw new AppError(400, `Bạn chưa thanh toán đơn ${unpaid[0].code}. Vui lòng thanh toán trước khi đặt đơn mới`);
     }
 
-    // Mã đơn ngắn dạng TN00123 (TN + số thứ tự đơn, ít nhất 5 chữ số; quá 99.999 đơn thì tự dài thêm)  [B]
+    // Mã đơn ngắn dạng TN00123 (TN + số thứ tự đơn, ít nhất 5 chữ số; quá 99.999 đơn thì tự dài thêm)
     const { rows } = await sql(
       db,
       `WITH nid AS (SELECT nextval(pg_get_serial_sequence('orders', 'id')) AS id)
@@ -93,7 +92,7 @@ export const createOrder = async (customerId, { serviceId, addressId, descriptio
     return id;
   });
 
-  // [B] Đơn 'matching' tự vào hàng đợi: nhịp ghép kế tiếp (<= 2 giây) của bộ điều phối gửi lời mời cho thợ
+  // Đơn 'matching' được bộ ghép thợ xét ở nhịp kế tiếp (tối đa 2 giây)
   return getOrderDetail(customerId, orderId);
 };
 
@@ -114,9 +113,9 @@ export const getOrderDetail = async (customerId, id) => {
   const { rows } = await q(`${ORDER_SELECT} WHERE o.id = $1 AND o.customer_id = $2`, [id, customerId]);
   const order = rows[0];
   if (!order) throw new AppError(404, 'Không tìm thấy đơn hàng');
-  // Chỉ đọc: hết hạn lời mời, gửi đợt mới, huỷ đơn quá hạn... do bộ điều phối chạy nền (thành viên B) lo
+  // Chỉ đọc: việc tìm thợ, huỷ đơn quá hạn do bộ điều phối chạy nền lo
 
-  const [history, quotes, payments, review, offers, warrantyClaim, photos] = await Promise.all([
+  const [history, quotes, payments, review, photos] = await Promise.all([
     q(
       `SELECT from_status, to_status, note, created_at FROM order_status_history
        WHERE order_id = $1 ORDER BY created_at, id`,
@@ -133,52 +132,30 @@ export const getOrderDetail = async (customerId, id) => {
       [id],
     ),
     q('SELECT id, rating, comment, created_at FROM reviews WHERE order_id = $1', [id]),
-    q(
-      `SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE status = 'offered')::int AS waiting
-       FROM order_offers WHERE order_id = $1`,
-      [id],
-    ),
-    q(
-      `SELECT id, status, created_at FROM complaints
-       WHERE order_id = $1 AND type = 'warranty' ORDER BY created_at DESC LIMIT 1`,
-      [id],
-    ),
     // Ảnh trước / sau khi sửa do thợ chụp (app thợ, bảng order_photos)
     q('SELECT id, kind, url, created_at FROM order_photos WHERE order_id = $1 ORDER BY created_at, id', [id]),
   ]);
 
   const paidOk = payments.rows.some((p) => p.status === 'success');
-  const claim = warrantyClaim.rows[0] ?? null;
-  const claimOpen = claim && ['open', 'processing'].includes(claim.status);
-  const warrantyActive = !!order.warranty_until && new Date(order.warranty_until) > new Date();
 
-  // [B] Tiến độ tìm thợ: số thợ đã mời, hạn chờ = 15 phút từ lần gần nhất bắt đầu tìm thợ
+  // Đang tìm thợ: hạn chờ = 15 phút từ lần gần nhất bắt đầu tìm thợ, quá hạn hệ thống tự huỷ đơn
   const matchingSince = history.rows.filter((h) => h.to_status === 'matching').at(-1)?.created_at;
   const searching =
     order.status === 'matching'
-      ? {
-          offers_sent: offers.rows[0].total,
-          deadline_at: matchingSince ? new Date(new Date(matchingSince).getTime() + MAX_WAIT_MINUTES * 60_000) : null,
-        }
+      ? { deadline_at: matchingSince ? new Date(new Date(matchingSince).getTime() + MAX_WAIT_MINUTES * 60_000) : null }
       : null;
 
   return {
     ...order,
-    offers: offers.rows[0],
     searching,
     photos: photos.rows,
     history: history.rows,
     extra_quotes: quotes.rows,
     payments: payments.rows,
     review: review.rows[0] ?? null,
-    warranty: order.warranty_until
-      ? { until: order.warranty_until, active: warrantyActive, claim_status: claim?.status ?? null }
-      : null,
     can_cancel: CANCELLABLE_STATUSES.includes(order.status),
-    can_pay: order.status === 'completed' && !paidOk, // [B] không còn chờ thợ xác nhận tiền mặt
+    can_pay: order.status === 'completed' && !paidOk,
     can_review: order.status === 'completed' && !order.has_review && !!order.worker,
-    can_claim_warranty: order.status === 'completed' && warrantyActive && !claimOpen,
-    can_complain: !!order.worker && order.status !== 'cancelled',
   };
 };
 
@@ -198,12 +175,12 @@ export const cancelOrder = async (customerId, id, reason) => {
       [id, customerId, reason],
     );
     await addHistory(db, id, o.status, 'cancelled', customerId, reason);
-    // [B] lời mời đang mở chuyển 'closed' (không tính là thợ bỏ lỡ); trả về để báo app thợ gỡ lời mời ngay
+    // lời mời đang chờ thợ trả lời chuyển 'closed'; trả về để báo app thợ gỡ lời mời ngay
     const closed = await closeOrderOffers(db, id);
     return { ...o, status: 'cancelled', closedOffers: closed };
   });
 
-  for (const f of order.closedOffers) emitToUser(Number(f.worker_id), 'offer:closed', { offer_id: Number(f.id), order_id: Number(order.id) }); // [B]
+  for (const f of order.closedOffers) emitToUser(Number(f.worker_id), 'offer:closed', { offer_id: Number(f.id), order_id: Number(order.id) });
   emitOrderUpdated(order);
   if (order.worker_id) {
     await notify(order.worker_id, {

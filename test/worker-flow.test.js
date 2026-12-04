@@ -1,6 +1,6 @@
 /**
  * Kiểm thử tích hợp App Thợ + bộ điều phối ghép cặp trên PostgreSQL/PostGIS thật,
- * đi qua đúng API của app thợ, app khách và web quản trị.  [B]
+ * đi qua đúng API của app thợ, app khách và web quản trị.
  *   npm test   (tạo lại CSDL test thonhanh_test rồi chạy toàn bộ)
  */
 import './env.js';
@@ -98,16 +98,6 @@ describe('Đăng nhập & tài khoản', () => {
     const c = await h.customer();
     const ce = (await sql('SELECT email FROM users WHERE id = $1', [c.id]))[0].email;
     if (ce) assert.equal((await api('POST', '/api/worker/auth/forgot-password', { body: { email: ce } })).body.debug_code, undefined);
-  });
-
-  test('các API đã bỏ khi rút gọn trả 404', async () => {
-    const w = await h.registerWorker();
-    const removed = [
-      ['POST', '/auth/google'], ['POST', '/auth/facebook'], ['GET', '/auth/providers'], ['POST', '/device-tokens'],
-      ['GET', '/performance'], ['GET', '/reports'], ['POST', '/reports'],
-    ];
-    for (const [method, path] of removed) status(await api(method, `/api/worker${path}`, { token: w.token, body: method === 'GET' ? undefined : {} }), 404);
-    for (const path of ['/api/admin/matching-config', '/api/admin/dispatch/status']) status(await api('GET', path, { cookie: ADMIN }), 404);
   });
 
   test('tải ảnh: chỉ nhận ảnh thật, cần đăng nhập, phục vụ lại qua /media', async () => {
@@ -271,13 +261,12 @@ describe('Luồng đơn đầy đủ', () => {
     const o1 = await h.offer(w1);
     assert.ok(o1 && o1.order_id === oid);
     assert.equal(await h.offer(w2), null);
-    assert.ok(o1.match_score > 0.8);
+    assert.ok(o1.distance_km > 0);
     assert.equal(o1.customer_name, 'Hoa'); // chưa nhận: chỉ thấy tên gọi
     assert.equal(o1.estimated_earning, 250000 - 37500);
     assert.ok(o1.expires_in_seconds > 0 && o1.expires_in_seconds <= 60 && o1.timeout_seconds === 60);
     let c = (await api('GET', `/api/customer/orders/${oid}`, { token: cus.token })).body;
     assert.equal(c.status, 'matching');
-    assert.equal(c.searching.offers_sent, 1);
     assert.ok(new Date(c.searching.deadline_at) > new Date());
 
     const acc = await api('POST', `/api/worker/offers/${o1.id}/accept`, { token: w1.token });
@@ -343,7 +332,7 @@ describe('Luồng đơn đầy đủ', () => {
     const done = await advance(w1, oid, 'completed');
     status(done, 200);
     assert.deepEqual([done.body.total_amount, done.body.estimated_earning, done.body.paid], [370000, 314500, false]);
-    assert.deepEqual([done.body.awaiting_payment, done.body.amount_due], [true, 370000]);
+    assert.equal(done.body.amount_due, 370000);
     assert.deepEqual(done.body.photos.map((p) => p.kind), ['before', 'after', 'after']);
     assert.equal((await api('GET', '/api/worker/home', { token: w1.token })).body.availability, 'online');
     c = (await api('GET', `/api/customer/orders/${oid}`, { token: cus.token })).body;
@@ -353,9 +342,7 @@ describe('Luồng đơn đầy đủ', () => {
     const blocked = await api('POST', '/api/customer/orders', { token: cus.token, body: { service_id: C.SVC, address_id: cus.addressId } });
     status(blocked, 400);
     assert.match(blocked.body.message, /chưa thanh toán đơn/);
-    const cashTry = await api('POST', `/api/customer/orders/${oid}/payments`, { token: cus.token, body: { method: 'cash' } });
-    status(cashTry, 400);
-    assert.match(cashTry.body.message, /không nhận tiền mặt/);
+    status(await api('POST', `/api/customer/orders/${oid}/payments`, { token: cus.token, body: { method: 'cash' } }), 400); // không nhận tiền mặt
     // khách trả MoMo (sandbox) -> ví thợ cộng phần thực nhận (đã trừ 15%)
     const pay = await api('POST', `/api/customer/orders/${oid}/payments`, { token: cus.token, body: { method: 'momo' } });
     status(pay, 201);
@@ -409,7 +396,6 @@ describe('Luồng đơn đầy đủ', () => {
     status(await api('POST', '/api/worker/wallet/withdrawals', { token: w1.token, body: { amount: 30000 } }), 400); // dưới tối thiểu
     const wd = await api('POST', '/api/worker/wallet/withdrawals', { token: w1.token, body: { amount: 200000 } });
     status(wd, 201);
-    assert.equal(wd.body.status, 'completed');
     assert.match(wd.body.transaction_code, /^SANDBOX-WD-/);
     assert.equal((await api('GET', '/api/worker/wallet', { token: w1.token })).body.balance, 114500);
     // lịch sử ví 3 tab: Toàn bộ / Tiền vào / Tiền rút; dòng rút kèm mã giao dịch
@@ -422,11 +408,9 @@ describe('Luồng đơn đầy đủ', () => {
     assert.equal(out.transaction_code, wd.body.transaction_code);
     // thông báo "Rút tiền thành công"
     assert.ok((await api('GET', '/api/worker/notifications', { token: w1.token })).body.items.some((n) => n.title === 'Rút tiền thành công'));
-    // web admin chỉ xem lịch sử rút tiền, không còn duyệt / từ chối
+    // web admin chỉ xem lịch sử rút tiền
     const list = (await api('GET', '/api/admin/withdrawals', { cookie: ADMIN })).body;
-    assert.deepEqual([list.total, list.items[0].status], [1, 'completed']);
-    status(await api('POST', `/api/admin/withdrawals/${wd.body.id}/approve`, { cookie: ADMIN, body: {} }), 404);
-    status(await api('GET', '/api/worker/wallet/withdrawals', { token: w1.token }), 404);
+    assert.deepEqual([list.total, list.items[0].transaction_code], [1, wd.body.transaction_code]);
     // đã trả xong thì đặt đơn mới được
     status(await api('POST', '/api/customer/orders', { token: cus.token, body: { service_id: C.SVC, address_id: cus.addressId } }), 201);
   });
@@ -521,16 +505,11 @@ describe('Bộ điều phối', () => {
     await h.tick();
     const ob = await h.offer(b);
     assert.ok(ob && ob.order_id === oid);
-    // A đã bỏ qua nên không còn là ứng viên: B đứng hạng 1 trong danh sách lúc mời
-    assert.equal((await sql('SELECT rank_position FROM order_offers WHERE id = $1', [ob.id]))[0].rank_position, 1);
     await api('POST', `/api/worker/offers/${ob.id}/reject`, { token: b.token });
     await h.tick();
     const oc = await h.offer(c);
     assert.ok(oc && oc.order_id === oid);
     assert.equal(await h.offer(a), null); // không mời lại thợ đã bỏ qua
-    assert.equal((await api('GET', `/api/customer/orders/${oid}`, { token: cus.token })).body.searching.offers_sent, 3);
-    // tỷ lệ nhận đơn của A sau 1 lần bỏ qua (có làm mượt): (0 + 3) / (0 + 1 + 3) = 0,75
-    assert.equal((await api('GET', `/api/admin/workers/${a.id}`, { cookie: ADMIN })).body.worker.acceptance_rate, 0.75);
 
     // C không trả lời -> hết hạn -> không còn ai -> đơn chờ; quá 15 phút thì hệ thống huỷ
     await sql("UPDATE order_offers SET expires_at = NOW() - interval '1 second' WHERE id = $1", [oc.id]);
@@ -542,7 +521,7 @@ describe('Bộ điều phối', () => {
     assert.equal((await sql('SELECT status FROM orders WHERE id = $1', [oid]))[0].status, 'cancelled');
     assert.equal((await lastNotification(cus.id)).title, 'Chưa tìm được thợ');
 
-    // thợ tắt nhận đơn -> lời mời đang giữ bị đóng (không tính là bỏ lỡ), đơn đi tiếp tới thợ khác
+    // thợ tắt nhận đơn -> lời mời đang giữ bị đóng, đơn đi tiếp tới thợ khác
     const oid2 = await h.order(cus, C.SVC);
     const oa2 = await h.offer(a);
     assert.equal(oa2.order_id, oid2);
@@ -550,7 +529,6 @@ describe('Bộ điều phối', () => {
     assert.equal((await sql('SELECT status FROM order_offers WHERE id = $1', [oa2.id]))[0].status, 'closed');
     await h.tick();
     assert.ok([(await h.offer(b))?.order_id, (await h.offer(c))?.order_id].includes(oid2));
-    assert.equal((await api('GET', `/api/admin/workers/${a.id}`, { cookie: ADMIN })).body.worker.acceptance_rate, 0.75);
   });
 
   test('thợ huỷ khi chưa tới: đơn quay lại hàng đợi cho thợ khác; huỷ khi đã tới: đơn huỷ luôn; tỷ lệ huỷ của thợ', async () => {

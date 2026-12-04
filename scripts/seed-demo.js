@@ -1,14 +1,13 @@
 /**
- * Dữ liệu demo cho App Thợ (+ dùng chung cho app khách / web quản trị).  [B]
+ * Dữ liệu demo cho App Thợ (+ dùng chung cho app khách / web quản trị).
  * Chạy nhiều lần không sao (không tạo trùng):  npm run seed:demo
  *
  * Mật khẩu chung: 12345678
- *   tho@thonhanh.vn       thợ đã duyệt (Trần Minh Đức) — có sẵn lịch sử 6 tuần: thu nhập, đánh giá, ví
- *   tho2@thonhanh.vn      thợ đã duyệt thứ 2 (Nguyễn Văn Bình) — demo 2 thợ tranh đơn
+ *   tho@thonhanh.vn       thợ đã duyệt (Trần Minh Đức): có sẵn lịch sử 6 tuần: thu nhập, đánh giá, ví
+ *   tho2@thonhanh.vn      thợ đã duyệt thứ 2 (Nguyễn Văn Bình): demo 2 thợ tranh đơn
  *   tho.moi@thonhanh.vn   thợ vừa gửi hồ sơ, chờ admin duyệt
  *   khach@thonhanh.vn     khách hàng (SĐT 0912000001), có địa chỉ gần Hồ Gươm
  *   admin@thonhanh.vn     quản trị
- *   tho.ao01..12@thonhanh.vn  12 "thợ ảo" quanh Hồ Gươm cho script bot (npm run bots)
  *
  * Phạm vi nền tảng: CHỈ dịch vụ của thợ điện. Danh mục = 4 nhóm chuyên môn trong nghề điện; thợ chỉ được mời
  * đơn thuộc nhóm đã chọn.
@@ -87,21 +86,21 @@ const CATEGORIES = [
   ['Đi dây & tủ điện', 'Đi dây mới, tủ điện, kiểm tra an toàn hệ thống điện', 4],
 ];
 
-// [nhóm, tên, mô tả, giá tham chiếu, đơn vị, số ngày bảo hành]
+// [nhóm, tên, mô tả, giá tham chiếu, đơn vị]
 const SERVICES = [
-  ['Sửa chữa điện', 'Sửa chập điện, mất điện', 'Tìm và xử lý điểm chập, mất điện cục bộ', 250000, 'lần', 30],
-  ['Sửa chữa điện', 'Sửa ổ cắm, công tắc', 'Thay, sửa ổ cắm/công tắc hỏng, chập', 150000, 'điểm', 30],
-  ['Sửa chữa điện', 'Sửa cầu dao, aptomat', 'Thay aptomat, xử lý nhảy cầu dao', 200000, 'lần', 30],
-  ['Sửa chữa điện', 'Chống giật, đo rò điện', 'Tìm điểm rò điện, lắp aptomat chống giật', 300000, 'lần', 30],
-  ['Lắp đặt thiết bị điện', 'Lắp đặt đèn', 'Lắp đèn trần, đèn LED, đèn trang trí', 120000, 'bộ', 30],
-  ['Lắp đặt thiết bị điện', 'Lắp quạt trần', 'Lắp mới / thay quạt trần, quạt trần có đèn', 300000, 'cái', 30],
-  ['Lắp đặt thiết bị điện', 'Lắp thêm ổ cắm, công tắc', 'Lắp thêm ổ cắm, công tắc, kéo nhánh từ đường dây sẵn có', 180000, 'điểm', 30],
-  ['Đồ điện gia dụng', 'Sửa quạt điện', 'Quạt cây, quạt treo tường quay yếu, không quay', 150000, 'cái', 30],
-  ['Đồ điện gia dụng', 'Sửa bình nóng lạnh', 'Bình không nóng, nhảy aptomat, rò điện', 250000, 'bình', 60],
-  ['Đồ điện gia dụng', 'Sửa máy bơm nước', 'Máy bơm không chạy, chạy không lên nước, kêu to', 250000, 'máy', 60],
-  ['Đi dây & tủ điện', 'Đi dây điện mới', 'Đi lại dây điện âm/nổi tường', 300000, 'phòng', 90],
-  ['Đi dây & tủ điện', 'Lắp đặt tủ điện', 'Lắp, chia lại tủ điện theo tầng / phòng', 500000, 'tủ', 90],
-  ['Đi dây & tủ điện', 'Kiểm tra an toàn điện', 'Kiểm tra toàn bộ đường điện, đo cách điện', 250000, 'lần', 0],
+  ['Sửa chữa điện', 'Sửa chập điện, mất điện', 'Tìm và xử lý điểm chập, mất điện cục bộ', 250000, 'lần'],
+  ['Sửa chữa điện', 'Sửa ổ cắm, công tắc', 'Thay, sửa ổ cắm/công tắc hỏng, chập', 150000, 'điểm'],
+  ['Sửa chữa điện', 'Sửa cầu dao, aptomat', 'Thay aptomat, xử lý nhảy cầu dao', 200000, 'lần'],
+  ['Sửa chữa điện', 'Chống giật, đo rò điện', 'Tìm điểm rò điện, lắp aptomat chống giật', 300000, 'lần'],
+  ['Lắp đặt thiết bị điện', 'Lắp đặt đèn', 'Lắp đèn trần, đèn LED, đèn trang trí', 120000, 'bộ'],
+  ['Lắp đặt thiết bị điện', 'Lắp quạt trần', 'Lắp mới / thay quạt trần, quạt trần có đèn', 300000, 'cái'],
+  ['Lắp đặt thiết bị điện', 'Lắp thêm ổ cắm, công tắc', 'Lắp thêm ổ cắm, công tắc, kéo nhánh từ đường dây sẵn có', 180000, 'điểm'],
+  ['Đồ điện gia dụng', 'Sửa quạt điện', 'Quạt cây, quạt treo tường quay yếu, không quay', 150000, 'cái'],
+  ['Đồ điện gia dụng', 'Sửa bình nóng lạnh', 'Bình không nóng, nhảy aptomat, rò điện', 250000, 'bình'],
+  ['Đồ điện gia dụng', 'Sửa máy bơm nước', 'Máy bơm không chạy, chạy không lên nước, kêu to', 250000, 'máy'],
+  ['Đi dây & tủ điện', 'Đi dây điện mới', 'Đi lại dây điện âm/nổi tường', 300000, 'phòng'],
+  ['Đi dây & tủ điện', 'Lắp đặt tủ điện', 'Lắp, chia lại tủ điện theo tầng / phòng', 500000, 'tủ'],
+  ['Đi dây & tủ điện', 'Kiểm tra an toàn điện', 'Kiểm tra toàn bộ đường điện, đo cách điện', 250000, 'lần'],
 ];
 
 async function seedCatalog(db) {
@@ -112,13 +111,13 @@ async function seedCatalog(db) {
       order,
     ]);
   }
-  for (const [cat, name, desc, price, unit, warranty] of SERVICES) {
+  for (const [cat, name, desc, price, unit] of SERVICES) {
     await sql(
       db,
-      `INSERT INTO services (category_id, name, description, base_price, unit, warranty_days)
-       SELECT id, $2, $3, $4, $5, $6 FROM service_categories WHERE name = $1
+      `INSERT INTO services (category_id, name, description, base_price, unit)
+       SELECT id, $2, $3, $4, $5 FROM service_categories WHERE name = $1
        ON CONFLICT (category_id, name) DO NOTHING`,
-      [cat, name, desc, price, unit, warranty],
+      [cat, name, desc, price, unit],
     );
   }
 }
@@ -182,15 +181,9 @@ async function ensureWorker(db, media, w) {
   return id;
 }
 
-const randomAround = (r, [lat, lng], maxKm) => {
-  const d = maxKm * Math.sqrt(r.next());
-  const b = r.uniform(0, 2 * Math.PI);
-  return [lat + (d / 111.32) * Math.cos(b), lng + (d / (111.32 * Math.cos((lat * Math.PI) / 180))) * Math.sin(b)];
-};
-
 // ── Lịch sử làm việc cho thợ demo ───────────────────────────────────────────
 
-export const STREETS = [
+const STREETS = [
   ['Hàng Bài', 'Hoàn Kiếm', 21.0245, 105.852], ['Tràng Tiền', 'Hoàn Kiếm', 21.0247, 105.8556],
   ['Hàng Gai', 'Hoàn Kiếm', 21.0315, 105.85], ['Hàng Bông', 'Hoàn Kiếm', 21.03, 105.8465],
   ['Hàng Bạc', 'Hoàn Kiếm', 21.034, 105.853], ['Lương Văn Can', 'Hoàn Kiếm', 21.033, 105.8505],
@@ -206,7 +199,7 @@ export const STREETS = [
   ['Yên Phụ', 'Tây Hồ', 21.048, 105.844], ['Thụy Khuê', 'Tây Hồ', 21.044, 105.823],
 ];
 
-export const DESCRIPTIONS = {
+const DESCRIPTIONS = {
   'Sửa chập điện, mất điện': ['Nhà mất điện cả tầng 2, tầng 1 vẫn có điện', 'Bật bình nóng lạnh là nhảy aptomat tổng', 'Ổ điện bếp có mùi khét rồi mất điện'],
   'Sửa ổ cắm, công tắc': ['Ổ cắm phòng khách lỏng, cắm vào chập chờn', 'Công tắc đèn cầu thang không ăn'],
   'Sửa quạt điện': ['Quạt cây quay yếu, có tiếng kêu', 'Quạt treo tường không quay, đèn vẫn sáng'],
@@ -256,16 +249,14 @@ async function insertOrder(db, o) {
     `WITH nid AS (SELECT nextval(pg_get_serial_sequence('orders', 'id')) AS id)
      INSERT INTO orders (id, code, customer_id, worker_id, service_id, address_text, location, description,
                          status, estimated_price, extra_amount, final_price, accepted_at, started_at,
-                         completed_at, warranty_until, created_at, updated_at)
+                         completed_at, created_at, updated_at)
      SELECT nid.id, 'TN' || lpad(nid.id::text, GREATEST(5, length(nid.id::text)), '0'),
             $1, $2, $3, $4, $5::geography, $6, $7, $8, $9, $10, $11, $12, $13,
-            CASE WHEN $15::int > 0 AND $13::timestamptz IS NOT NULL THEN $13::timestamptz + make_interval(days => $15) END,
-            $14, COALESCE($13, $14)
+            $14, COALESCE($13::timestamptz, $14::timestamptz)
      FROM nid RETURNING id, code`,
     [
       o.customer_id, o.worker_id, o.service_id, o.address, point(o.lat, o.lng), o.description, o.status,
       o.estimated, o.extra ?? 0, o.final ?? null, o.accepted_at, o.started_at ?? null, o.completed_at ?? null, o.created_at,
-      o.warranty_days ?? 0,
     ],
   );
   return rows[0];
@@ -289,7 +280,7 @@ async function seedHistory(db, media, workerId, { days, perDay, seed, todayJobs 
   const base = [wrows[0].lat ?? HOAN_KIEM[0], wrows[0].lng ?? HOAN_KIEM[1]];
   const { rows: svcs } = await sql(
     db,
-    `SELECT s.id, s.name, s.base_price, s.unit, s.warranty_days FROM services s
+    `SELECT s.id, s.name, s.base_price, s.unit FROM services s
      JOIN worker_skills ws ON ws.category_id = s.category_id AND ws.worker_id = $1 WHERE s.is_active`,
     [workerId],
   );
@@ -320,8 +311,8 @@ async function seedHistory(db, media, workerId, { days, perDay, seed, todayJobs 
         const when = at(day, 20 * 60 + r.int(0, 50));
         const { rows: wd } = await sql(
           db,
-          `INSERT INTO worker_withdrawals (worker_id, amount, bank_name, account_number, account_holder, status, transaction_code, created_at, processed_at)
-           VALUES ($1, $2, $3, $4, $5, 'completed', $6, $7, $7) RETURNING id`,
+          `INSERT INTO worker_withdrawals (worker_id, amount, bank_name, account_number, account_holder, transaction_code, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
           [workerId, amount, bank.bank_name, bank.account_number, bank.account_holder, `SANDBOX-WD-${r.hex(10)}`, when],
         );
         await addWalletTxn(db, { workerId, type: 'withdraw', amount: -amount, withdrawalId: wd[0].id, note: `${bank.bank_name} ****${bank.account_number.slice(-4)}`, at: when });
@@ -362,13 +353,13 @@ async function seedHistory(db, media, workerId, { days, perDay, seed, todayJobs 
         customer_id: customer, worker_id: workerId, service_id: svc.id, address: addr, lat, lng,
         description: r.pick(DESCRIPTIONS[svc.name] ?? ['Cần thợ kiểm tra']),
         status: 'completed', estimated, extra, final: estimated + extra, accepted_at: new Date(accepted),
-        started_at: new Date(working), completed_at: new Date(finished), created_at: new Date(created), warranty_days: svc.warranty_days,
+        started_at: new Date(working), completed_at: new Date(finished), created_at: new Date(created),
       });
       await sql(
         db,
-        `INSERT INTO order_offers (order_id, worker_id, score, distance_km, rank_position, status, offered_at, expires_at, responded_at)
-         VALUES ($1, $2, $3, $4, 1, 'accepted', $5, $6, $7)`,
-        [o.id, workerId, r.uniform(0.72, 0.95).toFixed(5), r.uniform(0.4, 3.2).toFixed(3), new Date(created), new Date(created + 60_000), new Date(accepted)],
+        `INSERT INTO order_offers (order_id, worker_id, distance_km, status, offered_at, expires_at, responded_at)
+         VALUES ($1, $2, $3, 'accepted', $4, $5, $6)`,
+        [o.id, workerId, r.uniform(0.4, 3.2).toFixed(3), new Date(created), new Date(created + 60_000), new Date(accepted)],
       );
       const steps = [
         [null, 'pending', created, customer, 'Khách tạo đơn'], ['pending', 'matching', created, customer, 'Bắt đầu tìm thợ'],
@@ -379,9 +370,9 @@ async function seedHistory(db, media, workerId, { days, perDay, seed, todayJobs 
       if (quote) {
         await sql(
           db,
-          `INSERT INTO order_extra_quotes (order_id, worker_id, description, amount, status, created_at, responded_at)
-           VALUES ($1, $2, $3, $4, 'approved', $5, $6)`,
-          [o.id, workerId, quote[0], quote[1], new Date(working + 8 * MIN), new Date(working + 10 * MIN)],
+          `INSERT INTO order_extra_quotes (order_id, description, amount, status, created_at, responded_at)
+           VALUES ($1, $2, $3, 'approved', $4, $5)`,
+          [o.id, quote[0], quote[1], new Date(working + 8 * MIN), new Date(working + 10 * MIN)],
         );
       }
       const method = r.weighted(['momo', 'vnpay'], [65, 35]); // không nhận tiền mặt
@@ -394,8 +385,8 @@ async function seedHistory(db, media, workerId, { days, perDay, seed, todayJobs 
       );
       await recordPaidOrder(db, o.id); // đúng hàm nghiệp vụ hệ thống dùng khi khách thanh toán
       if (now - finished <= 10 * 86_400_000) {
-        await sql(db, "INSERT INTO order_photos (order_id, uploader_id, kind, url, created_at) VALUES ($1,$2,'before',$3,$4), ($1,$2,'after',$5,$6)", [
-          o.id, workerId, media['job-before'], new Date(working), media['job-after'], new Date(finished),
+        await sql(db, "INSERT INTO order_photos (order_id, kind, url, created_at) VALUES ($1,'before',$2,$3), ($1,'after',$4,$5)", [
+          o.id, media['job-before'], new Date(working), media['job-after'], new Date(finished),
         ]);
       }
       if (r.next() < 0.86) {
@@ -408,16 +399,16 @@ async function seedHistory(db, media, workerId, { days, perDay, seed, todayJobs 
       completed.push(o);
     }
 
-    // Vài lời mời thợ đã bỏ qua (tỷ lệ nhận đơn giống thật): mời đúng lúc khách đặt đơn của thợ khác,
+    // Vài lời mời thợ đã bỏ qua: mời đúng lúc khách đặt đơn của thợ khác,
     // thợ bỏ qua sau 10 giây, rồi đơn mới được mời tiếp cho thợ đã nhận.
     for (let k = r.pick([0, 0, 0, 1]); k > 0 && others.length; k--) {
       const other = others.pop();
       const t = new Date(other.created_at).getTime();
       const { rowCount } = await sql(
         db,
-        `INSERT INTO order_offers (order_id, worker_id, score, distance_km, rank_position, status, offered_at, expires_at, responded_at)
-         VALUES ($1, $2, $3, $4, 1, 'rejected', $5, $6, $7) ON CONFLICT DO NOTHING`,
-        [other.id, workerId, r.uniform(0.6, 0.85).toFixed(5), r.uniform(1, 4.5).toFixed(3), new Date(t), new Date(t + 60_000), new Date(t + 10_000)],
+        `INSERT INTO order_offers (order_id, worker_id, distance_km, status, offered_at, expires_at, responded_at)
+         VALUES ($1, $2, $3, 'rejected', $4, $5, $6) ON CONFLICT DO NOTHING`,
+        [other.id, workerId, r.uniform(1, 4.5).toFixed(3), new Date(t), new Date(t + 60_000), new Date(t + 10_000)],
       );
       if (rowCount) {
         await sql(db, "UPDATE order_offers SET offered_at = $2, expires_at = $3 WHERE order_id = $1 AND status = 'accepted'", [
@@ -427,7 +418,7 @@ async function seedHistory(db, media, workerId, { days, perDay, seed, todayJobs 
     }
   }
 
-  // Chỉ số của thợ: số đơn, số sao trung bình + số lượt đánh giá (dùng trong tiêu chí "Tin cậy" khi ghép)
+  // Chỉ số của thợ: số đơn, số sao trung bình + số lượt đánh giá
   await sql(
     db,
     `UPDATE workers w SET total_jobs = s.jobs, rating_count = s.cnt, rating_avg = COALESCE(ROUND(s.avg, 2), 0)
@@ -467,24 +458,6 @@ export async function seedDemo() {
       exp: 2, bio: 'Thợ mới đăng ký.', skills: ['Sửa chữa điện', 'Lắp đặt thiết bị điện'],
     });
 
-    // Thợ ảo cho script bot: rải trong 3 km quanh Hồ Gươm
-    const r = rng(2026);
-    const LAST = ['Nguyễn', 'Trần', 'Lê', 'Phạm', 'Hoàng', 'Vũ', 'Đặng', 'Bùi'];
-    const FIRST = ['An', 'Cường', 'Dũng', 'Hải', 'Hùng', 'Khánh', 'Long', 'Nam', 'Phúc', 'Quân', 'Sơn', 'Tuấn'];
-    for (let i = 1; i <= 12; i++) {
-      const [blat, blng] = randomAround(r, HOAN_KIEM, 3);
-      // Thợ ảo nào cũng sửa chữa điện; thêm nhóm khác theo lượt để có cả thợ chuyên / thợ đa năng
-      const skills = ['Sửa chữa điện'];
-      if (i % 2 === 0) skills.push('Lắp đặt thiết bị điện');
-      if (i % 3 === 0) skills.push('Đồ điện gia dụng');
-      if (i % 4 === 0) skills.push('Đi dây & tủ điện');
-      await ensureWorker(client, media, {
-        email: `tho.ao${String(i).padStart(2, '0')}@thonhanh.vn`, phone: `09860000${String(i).padStart(2, '0')}`,
-        name: `${LAST[i % LAST.length]} Văn ${FIRST[i - 1]}`, approved: true, lat: blat, lng: blng,
-        exp: r.int(1, 12), bio: 'Thợ ảo (bot) phục vụ demo.', skills,
-      });
-    }
-
     // Khách demo + vài khách cho lịch sử đơn
     const khach = await ensureUser(client, { email: 'khach@thonhanh.vn', phone: '0912000001', name: 'Nguyễn Thu Hà', role: 'customer' });
     const { rows: addr } = await sql(client, 'SELECT 1 FROM customer_addresses WHERE customer_id = $1', [khach]);
@@ -516,11 +489,11 @@ export async function seedDemo() {
   console.log(`[seed:demo] Xong${log.length ? `: ${log.join('; ')}` : ''}`);
   console.log(
     '[seed:demo] Tài khoản (mật khẩu 12345678): tho@thonhanh.vn, tho2@thonhanh.vn, tho.moi@thonhanh.vn, ' +
-      'khach@thonhanh.vn (SĐT 0912000001), admin@thonhanh.vn, tho.ao01..12@thonhanh.vn (bot)',
+      'khach@thonhanh.vn (SĐT 0912000001), admin@thonhanh.vn',
   );
 }
 
-// Chạy trực tiếp (npm run seed:demo), không chạy khi được import (demo-customer.js lấy mô tả mẫu). So sánh dạng URL để đúng cả trên Windows.
+// Chỉ chạy khi gọi trực tiếp (npm run seed:demo). So sánh dạng URL để đúng cả trên Windows.
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   seedDemo()
     .then(() => pool.end())

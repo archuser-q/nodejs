@@ -1,5 +1,5 @@
 /**
- * Lệnh khởi động backend trong Docker (Dockerfile gọi file này).  [B]
+ * Lệnh khởi động backend trong Docker (Dockerfile gọi file này).
  *   1. chờ CSDL sẵn sàng
  *   2. tạo / cập nhật bảng theo migrations/
  *   3. CSDL chưa có tài khoản nào thì nạp dữ liệu demo (lần đầu, hoặc sau `docker compose down -v`)
