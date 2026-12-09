@@ -8,8 +8,6 @@ export const listUsers = async ({ role, search, status, page, pageSize }) => {
   if (status) {
     params.push(status);
     conditions.push(`u.status = $${params.length}`);
-  } else {
-    conditions.push(`u.status <> 'deleted'`);
   }
 
   if (search) {
