@@ -17,7 +17,7 @@ export const withTransaction = async (fn) => {
   }
 };
 
-export const isId = (v) => /^\d+$/.test(String(v ?? ''));
+export const isId = (v) => /^\d{1,15}$/.test(String(v ?? ''));
 
 export const assertId = (v, label = 'id') => {
   if (!isId(v)) throw new AppError(400, `${label} không hợp lệ`);

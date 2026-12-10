@@ -92,7 +92,7 @@ export function url(v, label = 'đường dẫn ảnh') {
 }
 
 export function id(v, label = 'id') {
-  if (!/^\d+$/.test(String(v ?? ''))) throw bad(`${label} không hợp lệ`);
+  if (!/^\d{1,15}$/.test(String(v ?? ''))) throw bad(`${label} không hợp lệ`);
   return Number(v);
 }
 

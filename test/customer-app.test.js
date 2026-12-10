@@ -195,6 +195,52 @@ describe('App khách: đặt đơn khớp với bộ điều phối và app th�
     assert.equal(d.status, 'matching');
     assert.equal(d.worker, null);
     assert.ok(d.searching);
-    assert.equal(d.can_cancel, true);
+        assert.equal(d.can_cancel, true);
+  });
+});
+
+describe('App khách: các lỗi đã sửa', () => {
+  test('admin khoá / mở khoá tài khoản khách: khoá thì token cũ và đăng nhập đều bị chặn', async () => {
+    C = await h.reset();
+    ADMIN = await h.adminCookie();
+    const cus = await h.customer('Khách Bị Khoá');
+    const phoneOf = (await sql('SELECT phone FROM users WHERE id = $1', [cus.id]))[0].phone;
+    status(await api('PATCH', `/api/admin/users/${cus.id}/status`, { cookie: ADMIN, body: { status: 'locked' } }), 200);
+    status(await api('GET', '/api/customer/auth/me', { token: cus.token }), 401);
+    status(await api('POST', '/api/customer/auth/login', { body: { identifier: phoneOf, password: '12345678' } }), 403);
+    status(await api('PATCH', `/api/admin/users/${cus.id}/status`, { cookie: ADMIN, body: { status: 'active' } }), 200);
+    status(await api('GET', '/api/customer/auth/me', { token: cus.token }), 200);
+  });
+
+  test('khách thấy safety_checked_at; huỷ đơn đã huỷ báo đúng lý do', async () => {
+    C = await h.reset();
+    const cus = await h.customer('Khách An Toàn');
+    const created = await api('POST', '/api/customer/orders', { token: cus.token, body: { service_id: C.SVC, address_id: cus.addressId } });
+    status(created, 201);
+    const oid = created.body.id;
+    assert.ok('safety_checked_at' in created.body);
+    assert.equal(created.body.safety_checked_at, null);
+    await sql('UPDATE orders SET safety_checked_at = NOW() WHERE id = $1', [oid]);
+    const d = (await api('GET', `/api/customer/orders/${oid}`, { token: cus.token })).body;
+    assert.ok(d.safety_checked_at);
+    const list = (await api('GET', '/api/customer/orders?group=active', { token: cus.token })).body;
+    assert.ok(list.items[0].safety_checked_at);
+
+    status(await api('POST', `/api/customer/orders/${oid}/cancel`, { token: cus.token, body: { reason: 'Đổi ý' } }), 200);
+    const again = await api('POST', `/api/customer/orders/${oid}/cancel`, { token: cus.token, body: { reason: 'Đổi ý' } });
+    status(again, 400);
+    assert.match(again.body.message, /đã được huỷ trước đó/);
+  });
+
+  test('ID quá lớn trả 400 thay vì lỗi 500 (app khách và app thợ)', async () => {
+    C = await h.reset();
+    const cus = await h.customer('Khách ID');
+    const w = await h.registerWorker('Thợ ID');
+    const big = '99999999999999999999';
+    status(await api('GET', `/api/customer/orders/${big}`, { token: cus.token }), 400);
+    status(await api('GET', `/api/customer/orders/${big}/messages`, { token: cus.token }), 400);
+    status(await api('GET', `/api/customer/workers/${big}`, { token: cus.token }), 400);
+    status(await api('PATCH', `/api/customer/addresses/${big}`, { token: cus.token, body: { label: 'x' } }), 400);
+    status(await api('GET', `/api/worker/orders/${big}`, { token: w.token }), 400);
   });
 });
