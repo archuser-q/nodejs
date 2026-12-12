@@ -36,7 +36,7 @@ export const listUsers = async ({ role, search, status, page, pageSize }) => {
 export const updateUserStatus = async (id, status) => {
   const { rows } = await query(
     `UPDATE users SET status = $2, updated_at = NOW()
-     WHERE id = $1 AND role <> 'admin' AND status <> 'deleted'
+     WHERE id = $1 AND role <> 'admin'
      RETURNING id, status`,
     [id, status],
   );
