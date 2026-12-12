@@ -68,16 +68,6 @@ export const listServices = async ({ categoryId, search }) => {
   return rows;
 };
 
-export const createService = async (data) => {
-  const { rows } = await query(
-    `INSERT INTO services (category_id, name, description, base_price, unit)
-     VALUES ($1, $2, $3, $4, COALESCE($5, 'lần'))
-     RETURNING *`,
-    [data.category_id, data.name, data.description ?? null, data.base_price, data.unit ?? null],
-  );
-  return rows[0];
-};
-
 export const updateService = async (id, data) => {
   const { set, values } = buildUpdate(data, [
     'category_id', 'name', 'description', 'base_price', 'unit', 'is_active',

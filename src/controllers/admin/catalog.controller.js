@@ -66,11 +66,6 @@ export const listServices = async (req, res) => {
   res.json({ items: await catalogService.listServices({ categoryId, search: search?.trim() }) });
 };
 
-export const createService = async (req, res) => {
-  const service = await catalogService.createService(parseService(req.body));
-  res.status(201).json({ message: 'Đã tạo dịch vụ', service });
-};
-
 export const updateService = async (req, res) => {
   if (!isId(req.params.id)) throw new AppError(400, 'Mã không hợp lệ');
   const service = await catalogService.updateService(req.params.id, parseService(req.body, true));
