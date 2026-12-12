@@ -12,5 +12,6 @@ await client.end();
 execFileSync('npx', ['node-pg-migrate', 'up', '-m', 'migrations', '-j', 'sql', '--no-check-order', '--no-verbose'], {
   env: { ...process.env, DATABASE_URL: url },
   stdio: ['ignore', 'ignore', 'inherit'],
+  shell: true,
 });
 console.log('[test] CSDL test đã sẵn sàng:', url.replace(/:[^:@/]+@/, ':***@'));

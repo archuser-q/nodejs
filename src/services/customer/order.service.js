@@ -19,7 +19,7 @@ const ORDER_SELECT = `
          o.description, o.image_urls,
          o.estimated_price, o.extra_amount, o.final_price,
          COALESCE(o.final_price, o.estimated_price + o.extra_amount) AS total_amount,
-         o.created_at, o.accepted_at, o.started_at, o.completed_at, o.cancelled_at, o.cancel_reason,
+         o.created_at, o.accepted_at, o.started_at, o.completed_at, o.cancelled_at, o.cancel_reason, o.safety_checked_at,
          EXISTS (SELECT 1 FROM reviews r WHERE r.order_id = o.id) AS has_review,
          ${WORKER_BRIEF}
   FROM orders o
@@ -165,7 +165,10 @@ export const cancelOrder = async (customerId, id, reason) => {
   const order = await withTransaction(async (db) => {
     const o = await getOwnedOrder(db, id, customerId, true);
     if (!CANCELLABLE_STATUSES.includes(o.status)) {
-      throw new AppError(400, 'Thợ đã lên đường tới chỗ bạn nên không thể huỷ đơn. Vui lòng liên hệ CSKH');
+      const msg = o.status === 'cancelled' ? 'Đơn này đã được huỷ trước đó'
+        : o.status === 'completed' ? 'Đơn đã hoàn thành nên không thể huỷ'
+        : 'Thợ đã lên đường tới chỗ bạn nên không thể huỷ đơn. Vui lòng liên hệ CSKH';
+      throw new AppError(400, msg);
     }
     await sql(
       db,
