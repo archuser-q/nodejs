@@ -12,10 +12,23 @@ import { sql } from '../../config/db.js';
 import { RADIUS_KM } from '../../algorithms/scoring.js';
 import { BUSY_SQL } from '../worker/state.js';
 
-export const LOCATION_MAX_AGE_MINUTES = 10;
+export const LOCATION_MAX_AGE_MINUTES = 10; //vị trí cũ hơn 10 phút coi như thợ mất kết nối -> không mời. Muốn đổi thì sửa số này (setAvailability trong profile.service.js cũng dùng)
 
+// ===== HÀM findCandidates: BƯỚC 1 LỌC THỢ CHO 1 ĐƠN =====
+// CHẠY KHI: mỗi nhịp 2 giây, runRound (dispatch.service.js) gọi cho từng đơn đang chờ thợ
+// CSDL: chỉ ĐỌC orders, services, worker_skills, workers, users, order_offers (1 câu SQL)
+// 8 điều kiện trong câu SQL (phần WITH o = đơn đang xét: vị trí nhà khách + nhóm dịch vụ):
+//   (1) w.verification_status = 'approved'  (2) u.status = 'active'  (3) w.is_online
+//   (4) đúng nhóm dịch vụ: JOIN worker_skills ws ON ws.category_id = o.category_id
+//   (5) ST_DWithin(..., $2 * 1000): cách nhà khách không quá 10 km (PostGIS, đơn vị mét)
+//   (6) w.location_updated_at trong 10 phút gần đây
+//   (7) NOT BUSY_SQL: không có đơn accepted / on_the_way / arrived / in_progress (state.js)
+//   (8) 2 dòng NOT EXISTS cuối: không đang giữ lời mời khác, chưa từng được mời đơn này
+// Trả kèm số liệu cho scoring.js: distance_m · rating_avg, rating_count · jobs_in_category (k)
+//   offers_kept, offers_cancelled, offers_missed (c, u, b trong 30 ngày) · jobs_today (h)
+// LƯU Ý: không viết chú thích // bên trong câu SQL (giữa 2 dấu `), vì nó sẽ thành một phần câu SQL
 export async function findCandidates(db, orderId) {
-  const { rows } = await sql(
+  const { rows } = await sql( //chạy câu SQL dưới (8 điều kiện đã giải thích ở đầu hàm)
     db,
     `WITH o AS (
        SELECT o.id, o.location, s.category_id FROM orders o JOIN services s ON s.id = o.service_id WHERE o.id = $1
@@ -47,7 +60,7 @@ export async function findCandidates(db, orderId) {
        AND NOT ${BUSY_SQL}
        AND NOT EXISTS (SELECT 1 FROM order_offers f WHERE f.worker_id = w.user_id AND f.status = 'offered')
        AND NOT EXISTS (SELECT 1 FROM order_offers f WHERE f.worker_id = w.user_id AND f.order_id = o.id)`,
-    [orderId, RADIUS_KM, LOCATION_MAX_AGE_MINUTES],
+    [orderId, RADIUS_KM, LOCATION_MAX_AGE_MINUTES], //$1 = id đơn · $2 = bán kính 10 km · $3 = vị trí phải mới trong 10 phút
   );
-  return rows;
+  return rows; //danh sách thợ đạt cả 8 điều kiện, kèm số liệu để scoring.js chấm điểm
 }

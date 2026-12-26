@@ -29,33 +29,33 @@ export const register = async (req, res) => { //req = yêu cầu app gửi lên,
 };
 
 export const login = async (req, res) => { //Đăng nhập (LoginScreen)
-  const b = body(req);
-  const identifier = String(b.identifier ?? b.email ?? b.phone ?? '').trim();
+  const b = body(req); //dữ liệu app gửi lên: { identifier, password } (LoginScreen gửi identifier = ô Email / số điện thoại)
+  const identifier = String(b.identifier ?? b.email ?? b.phone ?? '').trim(); //lấy email / SĐT người dùng nhập, bỏ khoảng trắng 2 đầu (email, phone là phòng hờ, app thợ luôn gửi identifier)
   if (!identifier || !b.password) throw new AppError(400, 'Vui lòng nhập email/số điện thoại và mật khẩu'); //throw new AppError = báo lỗi về app, dừng hàm luôn
-  res.json(await auth.login(identifier, String(b.password)));
+  res.json(await auth.login(identifier, String(b.password))); //gọi login trong worker/auth.service.js (có @ thì tìm theo email, không thì theo SĐT, so mật khẩu) -> trả token + thông tin thợ
 };
 
 // Quên mật khẩu: mã 6 số gửi qua email (dùng chung với app khách, chỉ gửi cho tài khoản thợ)
 export const forgotPassword = async (req, res) => { //Quên mật khẩu bước 1: gửi mã về email
-  res.json(await customerAuth.forgotPassword(v.email(body(req).email), 'worker'));
+  res.json(await customerAuth.forgotPassword(v.email(body(req).email), 'worker')); //kiểm tra email đúng dạng -> gọi forgotPassword trong customer/auth.service.js với 'worker' = chỉ gửi mã nếu email là tài khoản thợ; email không có cũng trả cùng 1 câu (không lộ email có tồn tại hay không)
 };
 
 export const resetPassword = async (req, res) => { //Quên mật khẩu bước 2: nhập mã + mật khẩu mới
-  const b = body(req);
-  if (!/^\d{6}$/.test(String(b.code ?? ''))) throw new AppError(400, 'Mã xác nhận gồm 6 chữ số');
-  await customerAuth.resetPassword(v.email(b.email), String(b.code), v.password(b.new_password, 'mật khẩu mới'), 'worker');
-  res.json({ message: 'Đặt lại mật khẩu thành công, hãy đăng nhập bằng mật khẩu mới' });
+  const b = body(req); //dữ liệu app gửi lên: { email, code, new_password }
+  if (!/^\d{6}$/.test(String(b.code ?? ''))) throw new AppError(400, 'Mã xác nhận gồm 6 chữ số'); //mã phải đúng 6 chữ số, sai thì 400
+  await customerAuth.resetPassword(v.email(b.email), String(b.code), v.password(b.new_password, 'mật khẩu mới'), 'worker'); //kiểm tra email + mật khẩu mới (≥ 8 ký tự, có chữ và số) -> gọi resetPassword trong customer/auth.service.js (so mã, đổi mật khẩu)
+  res.json({ message: 'Đặt lại mật khẩu thành công, hãy đăng nhập bằng mật khẩu mới' }); //trả câu báo về app, app quay về màn Đăng nhập
 };
 
 export const changePassword = async (req, res) => { //Đổi mật khẩu (màn Tài khoản)
-  const b = body(req);
+  const b = body(req); //dữ liệu app gửi lên: { old_password, new_password }
   //req.user.id = id thợ đang đăng nhập (dòng requireWorker bên routes đọc token rồi gắn vào). Các hàm từ đây trở xuống đều dùng
-  await auth.changePassword(req.user.id, b.old_password ?? null, v.password(b.new_password, 'mật khẩu mới'));
-  res.json({ message: 'Đổi mật khẩu thành công' });
+  await auth.changePassword(req.user.id, b.old_password ?? null, v.password(b.new_password, 'mật khẩu mới')); //kiểm tra mật khẩu mới -> gọi changePassword trong worker/auth.service.js (so mật khẩu cũ, sai thì "Mật khẩu cũ không đúng"; đúng thì SỬA users.password_hash)
+  res.json({ message: 'Đổi mật khẩu thành công' }); //trả câu báo về app
 };
 
 //Mở app: AuthContext hỏi token này của ai
-export const authMe = (req, res) => res.json({ user: req.user });
+export const authMe = (req, res) => res.json({ user: req.user }); //trả luôn thông tin người dùng mà requireWorker đã đọc từ token (không gọi service)
 
 // ── Hồ sơ & xác minh ────────────────────────────────────────────────────────
 
@@ -96,9 +96,10 @@ export const addDocument = async (req, res) => {
   res.status(201).json({ ...document, message }); //201 = tạo mới thành công; gửi về app ảnh vừa lưu + câu "Đã tải lên CCCD mặt trước"
 };
 
+//Xoá 1 ảnh giấy tờ: DELETE /api/worker/documents/:id -> deleteDocument trong profile.service.js (XOÁ 1 dòng worker_documents)
 export const deleteDocument = async (req, res) => {
-  await profile.deleteDocument(req.user.id, v.id(req.params.id));
-  res.json({ message: 'Đã xoá ảnh' });
+  await profile.deleteDocument(req.user.id, v.id(req.params.id)); //id ảnh trong địa chỉ (số nguyên dương) -> gọi deleteDocument trong profile.service.js
+  res.json({ message: 'Đã xoá ảnh' }); //trả câu báo về app
 };
 
 //Bấm "Gửi hồ sơ" cho admin duyệt
@@ -108,28 +109,28 @@ export const submitVerification = async (req, res) => res.json(await profile.sub
 
 //Lưu tài khoản ngân hàng nhận tiền rút
 export const setBankAccount = async (req, res) => {
-  const b = body(req);
-  const holder = v.text(b.account_holder, 'tên chủ tài khoản', { min: 2, max: 150 }).toUpperCase();
-  const number = String(b.account_number ?? '').replace(/\s/g, '');
-  if (!/^\d{6,20}$/.test(number)) throw new AppError(400, 'Số tài khoản gồm 6–20 chữ số');
-  res.json(await profile.setBank(req.user.id, { bank_name: v.text(b.bank_name, 'tên ngân hàng', { min: 2, max: 100 }), account_number: number, account_holder: holder }));
+  const b = body(req); //dữ liệu app gửi lên: { bank_name, account_number, account_holder }
+  const holder = v.text(b.account_holder, 'tên chủ tài khoản', { min: 2, max: 150 }).toUpperCase(); //tên chủ tài khoản 2–150 ký tự, đổi sang chữ IN HOA (VD "NGUYEN VAN SANG")
+  const number = String(b.account_number ?? '').replace(/\s/g, ''); //số tài khoản, bỏ hết dấu cách
+  if (!/^\d{6,20}$/.test(number)) throw new AppError(400, 'Số tài khoản gồm 6–20 chữ số'); //chỉ gồm 6–20 chữ số, sai thì 400
+  res.json(await profile.setBank(req.user.id, { bank_name: v.text(b.bank_name, 'tên ngân hàng', { min: 2, max: 100 }), account_number: number, account_holder: holder })); //kiểm tra tên ngân hàng 2–100 ký tự -> gọi setBank trong profile.service.js (SỬA workers.bank_*) -> trả kết quả về app
 };
 
 // ── Nhận đơn, vị trí, trang chủ ─────────────────────────────────────────────
 
 const coords = (b, required) => { //kiểm tra vĩ độ, kinh độ app gửi lên (dùng cho 2 hàm bật nhận đơn và cập nhật vị trí)
-  const hasLat = b.latitude !== undefined && b.latitude !== null;
-  const hasLng = b.longitude !== undefined && b.longitude !== null;
-  if (!hasLat && !hasLng && !required) return null;
-  if (hasLat !== hasLng) throw new AppError(400, 'Cần gửi đủ cả vĩ độ và kinh độ');
+  const hasLat = b.latitude !== undefined && b.latitude !== null; //app có gửi vĩ độ không
+  const hasLng = b.longitude !== undefined && b.longitude !== null; //app có gửi kinh độ không
+  if (!hasLat && !hasLng && !required) return null; //không gửi cả 2 và không bắt buộc (tắt nhận đơn) -> null
+  if (hasLat !== hasLng) throw new AppError(400, 'Cần gửi đủ cả vĩ độ và kinh độ'); //phòng hờ, demo không gặp: chỉ gửi 1 trong 2
   return {
-    latitude: v.number(b.latitude, 'vĩ độ', { min: -90, max: 90 }),
-    longitude: v.number(b.longitude, 'kinh độ', { min: -180, max: 180 }),
+    latitude: v.number(b.latitude, 'vĩ độ', { min: -90, max: 90 }), //vĩ độ là số trong -90..90 (VD 21.0285)
+    longitude: v.number(b.longitude, 'kinh độ', { min: -180, max: 180 }), //kinh độ là số trong -180..180 (VD 105.8542)
   };
 };
 
 export const home = async (req, res) => { //Trang chủ
-  res.json(await profile.home(req.user.id, { jobItems: jobs.jobItems }));
+  res.json(await profile.home(req.user.id, { jobItems: jobs.jobItems })); //gọi home trong profile.service.js (đưa kèm hàm jobItems của job.service.js để lấy dịch vụ của các việc đang làm) -> trả dữ liệu Trang chủ
 };
 
 export const setAvailability = async (req, res) => { //Bật / tắt nhận đơn
@@ -139,29 +140,32 @@ export const setAvailability = async (req, res) => { //Bật / tắt nhận đơ
 };
 
 export const updateLocation = async (req, res) => { //App gửi vị trí mới của thợ
-  const c = coords(body(req), true);
-  res.json(await profile.updateLocation(req.user.id, c.latitude, c.longitude));
+  const c = coords(body(req), true); //kiểm tra toạ độ, bắt buộc phải có (hàm coords ở trên)
+  res.json(await profile.updateLocation(req.user.id, c.latitude, c.longitude)); //gọi updateLocation trong profile.service.js (SỬA vị trí thợ) -> trả kết quả về app
 };
 
 // ── Danh mục dịch vụ ────────────────────────────────────────────────────────
 
-export const categories = async (req, res) => res.json(await catalog.listCategories());
+//Danh sách nhóm dịch vụ đang bật (màn Nhóm dịch vụ): GET /api/worker/catalog/categories -> listCategories (services/customer/account.service.js, dùng chung với app khách, chỉ ĐỌC service_categories). Không cần đăng nhập
+export const categories = async (req, res) => res.json(await catalog.listCategories()); //gọi listCategories -> trả danh sách nhóm
 
 /** Các dịch vụ cụ thể của mọi nhóm (màn Nhóm dịch vụ nhận làm) */
-export const services = async (req, res) => res.json(await profile.catalogServices());
+export const services = async (req, res) => res.json(await profile.catalogServices()); //gọi catalogServices trong profile.service.js (chỉ ĐỌC services + service_categories) -> trả danh sách
 
 // ── Thông báo (dùng chung bảng notifications với app khách) ─────────────────
 
 export const listNotifications = async (req, res) => { //Thông báo: danh sách / đánh dấu đã đọc
-  const p = v.paging(req.query, 30);
-  const result = await notifyService.listNotifications(req.user.id, { unreadOnly: false, ...p });
-  res.json({ ...result, page: p.page, pageSize: p.pageSize });
+  const p = v.paging(req.query, 30); //đọc page -> tính offset, mỗi trang mặc định 30
+  const result = await notifyService.listNotifications(req.user.id, { unreadOnly: false, ...p }); //gọi listNotifications trong notify.service.js, lấy cả đã đọc và chưa đọc
+  res.json({ ...result, page: p.page, pageSize: p.pageSize }); //trả { items, total } kèm số trang
 };
 
+//Đánh dấu 1 thông báo đã đọc: PATCH /api/worker/notifications/:id/read -> markRead (notify.service.js)
 export const markNotificationRead = async (req, res) => {
-  const n = await notifyService.markRead(req.user.id, v.id(req.params.id));
-  if (!n) throw new AppError(404, 'Không tìm thấy thông báo');
-  res.json(n);
+  const n = await notifyService.markRead(req.user.id, v.id(req.params.id)); //id thông báo trong địa chỉ -> gọi markRead (SỬA notifications.is_read = TRUE)
+  if (!n) throw new AppError(404, 'Không tìm thấy thông báo'); //không phải thông báo của người này / không có -> 404
+  res.json(n); //trả thông báo đã đánh dấu đọc
 };
 
-export const markAllNotificationsRead = async (req, res) => res.json(await notifyService.markAllRead(req.user.id));
+//Đánh dấu tất cả đã đọc: PATCH /api/worker/notifications/read-all -> markAllRead (notify.service.js)
+export const markAllNotificationsRead = async (req, res) => res.json(await notifyService.markAllRead(req.user.id)); //gọi markAllRead -> trả { updated: số thông báo vừa đổi }

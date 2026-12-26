@@ -1,3 +1,9 @@
+/*
+TÓM TẮT FILE validate.js: các hàm v.xxx mà controller dùng để kiểm tra dữ liệu app gửi lên, sai thì báo lỗi 400 (app hiện hộp đỏ).
+v.text (chữ, độ dài) · v.int / v.number (số, min max) · v.oneOf (phải thuộc danh sách) · v.email · v.phone (0 + 9 số)
+v.password (quy tắc mật khẩu, giống utils/password.ts của app) · v.url (đường dẫn ảnh) · v.id (số nguyên dương) · v.paging (trang).
+Đa số là phòng hờ, demo không gặp: app đã kiểm tra trước khi gửi; máy chủ kiểm tra lại vì ai cũng gửi thẳng được tới API.
+*/
 /** Kiểm tra dữ liệu đầu vào cho API app thợ: sai thì báo lỗi 400 kèm câu tiếng Việt để app hiện luôn. */
 import { AppError } from './AppError.js';
 
@@ -18,6 +24,7 @@ export function text(v, label, { min = 1, max = 255, required = true } = {}) {
   return s;
 }
 
+//số nguyên trong khoảng [min, max]. VD v.int(b.amount, 'số tiền', { min: 1000, max: 50_000_000 })
 export function int(v, label, { min = -Infinity, max = Infinity, required = true } = {}) {
   if (v === undefined || v === null || v === '') {
     if (required) throw bad(`Thiếu ${label}`);
@@ -39,6 +46,7 @@ export function number(v, label, { min = -Infinity, max = Infinity, required = t
   return n;
 }
 
+//phải là 1 trong các giá trị cho phép. VD v.oneOf(b.kind, ['before', 'after'], 'loại ảnh')
 export function oneOf(v, values, label) {
   if (!values.includes(v)) throw bad(`${cap(label)} không hợp lệ`);
   return v;
@@ -54,6 +62,7 @@ export function email(v, { required = true } = {}) {
   return s;
 }
 
+//số điện thoại Việt Nam: 0 + 9 chữ số (PHONE_RE ở trên)
 export function phone(v, { required = true } = {}) {
   const s = String(v ?? '').replace(/[\s.]/g, '');
   if (!s) {
@@ -76,6 +85,7 @@ const COMMON_PASSWORDS = new Set([
   'a1234567', '1234567a', 'aa123456', '1qaz2wsx',
 ]);
 
+//quy tắc mật khẩu. Muốn đổi quy tắc thì sửa cả utils/password.ts bên app thợ
 export function password(v, label = 'mật khẩu') {
   const s = typeof v === 'string' ? v : '';
   if (s.length < 8) throw bad(`${cap(label)} tối thiểu 8 ký tự`);
@@ -91,13 +101,14 @@ export function url(v, label = 'đường dẫn ảnh') {
   return s;
 }
 
+//id phải là số nguyên dương (id đơn, id lời mời, id ảnh... trong địa chỉ API)
 export function id(v, label = 'id') {
-  if (!/^\d{1,15}$/.test(String(v ?? ''))) throw bad(`${label} không hợp lệ`);
+  if (!/^\d{1,15}$/.test(String(v ?? ''))) throw bad(`${label} không hợp lệ`); //chỉ gồm chữ số, dài 1–15 chữ số (id quá dài thì báo lỗi luôn, không gửi xuống CSDL)
   return Number(v);
 }
 
 /** page/pageSize theo quy ước chung của nhóm ({ items, total, page, pageSize }) */
-export function paging(q, defaultSize = 20) {
+export function paging(q, defaultSize = 20) { // · offset = số dòng bỏ qua: trang 2, mỗi trang 20 -> bỏ 20 dòng đầu (dùng trong LIMIT ... OFFSET ... của câu SQL)
   const page = Math.max(1, Number(q.page) || 1);
   const pageSize = Math.min(100, Math.max(1, Number(q.pageSize) || defaultSize));
   return { page, pageSize, offset: (page - 1) * pageSize };

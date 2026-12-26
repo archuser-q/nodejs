@@ -15,21 +15,21 @@ import { signToken } from '../../utils/jwt.js';
 import { transaction } from '../../utils/tx.js';
 import { USER_FIELDS } from '../../middlewares/requireCustomer.js';
 
-const ROLE_LABEL = { customer: 'khách hàng', worker: 'thợ', admin: 'quản trị' };
+const ROLE_LABEL = { customer: 'khách hàng', worker: 'thợ', admin: 'quản trị' }; //tên tiếng Việt của vai trò, để ghép câu báo lỗi đăng nhập nhầm app
 
 //CẤP TOKEN (dùng trong register và login bên dưới)
 const issue = (user, extra = {}) => ({ //trả về token + thông tin thợ -> để sau này controller gửi về app
   token: signToken({ sub: String(user.id), role: user.role }, env.mobileJwtExpiresIn), //token ghi id thợ + vai trò (worker), hạn 30 ngày
   user, //thông tin thợ
-  ...extra,
+  ...extra, //thông tin thêm nếu có (hiện không hàm nào gửi)
 });
 
 const strip = ({ password_hash, ...user }) => user; //bỏ mật khẩu đã mã hoá ra trước khi gửi về app
 
 const checkUsable = (user) => { //chặn tài khoản bị khoá hoặc không phải tài khoản thợ (dùng trong login)
-  if (user.status !== 'active') throw new AppError(403, 'Tài khoản đã bị khoá, vui lòng liên hệ CSKH');
-  if (user.role !== 'worker') {
-    throw new AppError(403, `Đây là tài khoản ${ROLE_LABEL[user.role] ?? user.role}, không dùng được cho app thợ`);
+  if (user.status !== 'active') throw new AppError(403, 'Tài khoản đã bị khoá, vui lòng liên hệ CSKH'); //tài khoản bị admin khoá -> 403
+  if (user.role !== 'worker') { //không phải tài khoản thợ (VD tài khoản khách đăng nhập app thợ):
+    throw new AppError(403, `Đây là tài khoản ${ROLE_LABEL[user.role] ?? user.role}, không dùng được cho app thợ`); //VD "Đây là tài khoản khách hàng, không dùng được cho app thợ"
   }
 };
 
@@ -61,25 +61,25 @@ export async function register({ fullName, email, password }) { //nhận họ t�
 
 // ===== ĐĂNG NHẬP (LoginScreen) =====
 export async function login(identifier, password) {
-  const byEmail = identifier.includes('@');
+  const byEmail = identifier.includes('@'); //có @ -> người dùng nhập email, không có -> nhập SĐT
   const { rows } = await q(
     `SELECT ${USER_FIELDS}, password_hash FROM users
      WHERE ${byEmail ? 'lower(email) = lower($1)' : 'phone = $1'} LIMIT 1`,
-    [identifier],
+    [identifier], //ĐỌC dòng users có email (không phân biệt hoa thường) hoặc SĐT này, lấy cả mật khẩu đã mã hoá
   );
-  const user = rows[0];
-  const wrong = byEmail ? 'Sai email hoặc mật khẩu' : 'Sai số điện thoại hoặc mật khẩu';
+  const user = rows[0]; //tài khoản tìm được (không có thì undefined)
+  const wrong = byEmail ? 'Sai email hoặc mật khẩu' : 'Sai số điện thoại hoặc mật khẩu'; //câu báo sai, không nói rõ sai email hay sai mật khẩu
   if (!user || !(await bcrypt.compare(password, user.password_hash))) throw new AppError(401, wrong); //bcrypt.compare = so mật khẩu vừa nhập với bản mã hoá trong CSDL. Không có tài khoản hoặc sai mật khẩu đều báo chung 1 câu, để người lạ không dò được email nào đã đăng ký
-  checkUsable(user);
-  await q('UPDATE users SET last_login_at = NOW() WHERE id = $1', [user.id]);
+  checkUsable(user); //bị khoá / không phải thợ -> 403 (hàm checkUsable ở trên)
+  await q('UPDATE users SET last_login_at = NOW() WHERE id = $1', [user.id]); //SỬA users.last_login_at = giờ đăng nhập
   return issue(strip(user)); //đúng hết -> cấp token như đăng ký
 }
 
 // ===== ĐỔI MẬT KHẨU (màn Tài khoản): kiểm tra mật khẩu cũ đúng thì lưu mật khẩu mới (đã mã hoá) =====
 export async function changePassword(userId, oldPassword, newPassword) {
-  const { rows } = await q('SELECT password_hash FROM users WHERE id = $1', [userId]);
-  if (!oldPassword || !(await bcrypt.compare(oldPassword, rows[0].password_hash))) {
-    throw new AppError(400, 'Mật khẩu cũ không đúng');
+  const { rows } = await q('SELECT password_hash FROM users WHERE id = $1', [userId]); //ĐỌC mật khẩu đã mã hoá của thợ
+  if (!oldPassword || !(await bcrypt.compare(oldPassword, rows[0].password_hash))) { //không nhập mật khẩu cũ, hoặc nhập sai:
+    throw new AppError(400, 'Mật khẩu cũ không đúng'); //-> 400
   }
-  await q('UPDATE users SET password_hash = $2, updated_at = NOW() WHERE id = $1', [userId, await bcrypt.hash(newPassword, 10)]);
+  await q('UPDATE users SET password_hash = $2, updated_at = NOW() WHERE id = $1', [userId, await bcrypt.hash(newPassword, 10)]); //mã hoá mật khẩu mới rồi SỬA users.password_hash
 }

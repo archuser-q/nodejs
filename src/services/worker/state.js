@@ -13,7 +13,7 @@ export const OPEN_JOB_STATUSES = ['accepted', 'on_the_way', 'arrived', 'in_progr
 export const BUSY_SQL = `EXISTS (SELECT 1 FROM orders x WHERE x.worker_id = w.user_id
   AND x.status IN (${OPEN_JOB_STATUSES.map((s) => `'${s}'`).join(', ')}))`;
 
-export const availabilityOf = (w) => (!w.is_online ? 'offline' : w.is_busy ? 'busy' : 'online');
+export const availabilityOf = (w) => (!w.is_online ? 'offline' : w.is_busy ? 'busy' : 'online'); //tắt nhận đơn -> 'offline' · bật mà đang có việc -> 'busy' · bật và rảnh -> 'online'
 
 /** Phí nền tảng của 1 đơn (15 % tổng tiền khách trả) */
 export const commissionOf = (gross) => Math.round(Number(gross) * settings.commissionRate);
